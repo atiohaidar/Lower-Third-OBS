@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::AtomicI32;
 use std::sync::OnceLock;
 
 use crate::obs_ffi::init_obs_frontend_api;
@@ -308,18 +308,20 @@ unsafe fn connect_qt<F: FnMut() + 'static>(
     sender_meta: *const c_void,
     receiver: *const c_void,
     f: F,
-) {
+) -> bool {
     let slot = Box::into_raw(Box::new(RustSlotObject {
         m_ref: AtomicI32::new(1),
         m_impl: rust_slot_impl,
         callback: Box::new(f),
     }));
-    let mut sig = sig_ptr;
+    // MSVC pointer-to-member for QWidget-derived classes (multiple inheritance: QObject + QPaintDevice)
+    // is 16 bytes {code_ptr, this_adjustment}. Qt compares the FULL PMF, so pass both words (adj = 0).
+    let mut sig: [*mut c_void; 2] = [sig_ptr, std::ptr::null_mut()];
     let mut conn = QConnectionBuf([0; 1]);
     (api.qobject_connect_impl)(
         &mut conn,
         sender,
-        &mut sig as *mut *mut c_void,
+        sig.as_mut_ptr(),
         receiver,
         std::ptr::null_mut(),
         slot as *mut c_void,
@@ -327,7 +329,9 @@ unsafe fn connect_qt<F: FnMut() + 'static>(
         std::ptr::null(),
         sender_meta,
     );
+    let ok = conn.0[0] != 0;
     (api.qconnection_dtor)(&mut conn);
+    ok
 }
 
 struct DockUiState {
@@ -770,7 +774,7 @@ pub fn unregister_native_dock() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -833,17 +837,31 @@ mod tests {
             assert_eq!(read_line_edit(api, le), "Wafi Pratama • Host");
             qwidget_dtor(le);
 
-            // 2. Test QPushButton + connect_qt signal firing!
+            // 2. Test QPushButton, QComboBox, and QTimer connections with dirty stack!
+            let _dirty = [0xDEAD_BEEF_usize; 32];
+            std::hint::black_box(&_dirty);
+
             let btn_txt = QStr::new(api, "Show");
             let btn = qt_alloc(api);
             (api.qpushbutton_ctor)(btn, &btn_txt.1, std::ptr::null_mut());
             static FIRED: AtomicBool = AtomicBool::new(false);
-            connect_qt(api, btn, api.qbutton_sig_clicked, api.qbutton_meta, btn, || {
-                FIRED.store(true, Ordering::SeqCst);
-            });
+            assert!(
+                connect_qt(api, btn, api.qbutton_sig_clicked, api.qbutton_meta, btn, || {
+                    FIRED.store(true, Ordering::SeqCst);
+                }),
+                "QAbstractButton::clicked connection failed"
+            );
             qbtn_click(btn);
             assert!(FIRED.load(Ordering::SeqCst), "Qt6 signal callback should have fired!");
             qwidget_dtor(btn);
+
+            let combo = qt_alloc(api);
+            (api.qcombobox_ctor)(combo, std::ptr::null_mut());
+            assert!(
+                connect_qt(api, combo, api.qcombobox_sig_activated, api.qcombobox_meta, combo, || {}),
+                "QComboBox::activated connection failed"
+            );
+            qwidget_dtor(combo);
 
             // 3. Build full native dock widget tree & verify zero crash on construction + destruction!
             let dock_root = build_dock_widget(api);
