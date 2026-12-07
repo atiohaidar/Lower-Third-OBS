@@ -1,15 +1,21 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::{dock_action_add, dock_action_hide, dock_action_open_props, dock_action_select, dock_action_show, dock_action_step, dock_get_state_json};
+use crate::{
+    current_state_version, detect_obs_theme, dock_action_add, dock_action_hide,
+    dock_action_open_props, dock_action_select, dock_action_show, dock_action_step,
+    dock_get_state_json, notify_state_changed, wait_for_state_change,
+};
 
 pub const DOCK_PORT: u16 = 17420;
+const MAX_CONCURRENT_CLIENTS: usize = 32;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static ACTIVE_CLIENTS: AtomicUsize = AtomicUsize::new(0);
 static SERVER_THREAD: OnceLock<Mutex<Option<JoinHandle<()>>>> = OnceLock::new();
 
 fn thread_slot() -> &'static Mutex<Option<JoinHandle<()>>> {
@@ -29,14 +35,23 @@ pub fn start() {
 
         while RUNNING.load(Ordering::SeqCst) {
             match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = stream.set_nonblocking(false);
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
-                    handle_client(&mut stream);
+                Ok((stream, _)) => {
+                    if ACTIVE_CLIENTS.load(Ordering::SeqCst) >= MAX_CONCURRENT_CLIENTS {
+                        drop(stream);
+                        continue;
+                    }
+                    ACTIVE_CLIENTS.fetch_add(1, Ordering::SeqCst);
+                    thread::spawn(move || {
+                        let mut s = stream;
+                        let _ = s.set_nonblocking(false);
+                        let _ = s.set_read_timeout(Some(Duration::from_millis(1500)));
+                        let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
+                        handle_client(&mut s);
+                        ACTIVE_CLIENTS.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(40));
+                    thread::sleep(Duration::from_millis(30));
                 }
                 Err(_) => {
                     thread::sleep(Duration::from_millis(100));
@@ -51,6 +66,7 @@ pub fn start() {
 
 pub fn stop() {
     RUNNING.store(false, Ordering::SeqCst);
+    notify_state_changed();
     if let Ok(mut slot) = thread_slot().lock() {
         if let Some(h) = slot.take() {
             let _ = h.join();
@@ -65,7 +81,6 @@ fn handle_client(stream: &mut TcpStream) {
         return;
     }
 
-    // Find end of headers
     let header_end = find_subslice(&buf[..n], b"\r\n\r\n");
     let (header_bytes, mut body) = match header_end {
         Some(pos) => (&buf[..pos], buf[pos + 4..n].to_vec()),
@@ -111,6 +126,9 @@ fn handle_client(stream: &mut TcpStream) {
             let json = dock_get_state_json();
             send_response(stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
         }
+        ("GET", "/api/events") => {
+            handle_sse(stream);
+        }
         ("POST", "/api/action") => {
             let body_str = String::from_utf8_lossy(&body);
             let params = parse_form(&body_str);
@@ -147,6 +165,49 @@ fn handle_client(stream: &mut TcpStream) {
             send_response(stream, "404 Not Found", "text/plain", b"Not Found");
         }
     }
+}
+
+/// Event-driven Server-Sent Events stream: zero polling while idle, instant push on state change.
+fn handle_sse(stream: &mut TcpStream) {
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
+    if stream.write_all(header.as_bytes()).is_err() {
+        return;
+    }
+
+    let mut last_ver = current_state_version();
+    let mut last_theme = detect_obs_theme();
+    let initial = dock_get_state_json();
+    if write_sse_event(stream, &initial).is_err() {
+        return;
+    }
+
+    while RUNNING.load(Ordering::SeqCst) {
+        let new_ver = wait_for_state_change(last_ver, Duration::from_secs(3));
+        if !RUNNING.load(Ordering::SeqCst) {
+            break;
+        }
+        let cur_theme = detect_obs_theme();
+        if new_ver != last_ver || cur_theme != last_theme {
+            last_ver = new_ver;
+            last_theme = cur_theme;
+            let json = dock_get_state_json();
+            if write_sse_event(stream, &json).is_err() {
+                break;
+            }
+        } else {
+            // Lightweight SSE comment heartbeat to detect closed client sockets cleanly
+            if stream.write_all(b": ping\n\n").is_err() || stream.flush().is_err() {
+                break;
+            }
+        }
+    }
+}
+
+fn write_sse_event(stream: &mut TcpStream, json: &str) -> std::io::Result<()> {
+    stream.write_all(b"data: ")?;
+    stream.write_all(json.as_bytes())?;
+    stream.write_all(b"\n\n")?;
+    stream.flush()
 }
 
 fn send_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
@@ -306,8 +367,11 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .badge.live {
-    background: rgba(201, 54, 54, 0.18);
+    background: rgba(201, 54, 54, 0.16);
     border-color: rgba(201, 54, 54, 0.55);
+    color: #dc2626;
+  }
+  body[data-theme="dark"] .badge.live {
     color: #ff6b6b;
   }
   .dot {
@@ -317,7 +381,7 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     background: var(--muted);
   }
   .badge.live .dot {
-    background: #ff4d4d;
+    background: #ef4444;
     animation: pulse 1.2s infinite ease-in-out;
   }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
@@ -438,6 +502,7 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
   let sources = [];
   let selectedId = null;
   let lastSpeakerSig = "";
+  let es = null;
 
   const emptyState = document.getElementById("emptyState");
   const app = document.getElementById("app");
@@ -462,6 +527,13 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     return found;
   }
 
+  function applyState(data) {
+    if (!data) return;
+    if (data.theme) document.body.dataset.theme = data.theme;
+    sources = data.sources || [];
+    render();
+  }
+
   function render() {
     const src = getActiveSource();
     if (!src) {
@@ -472,7 +544,6 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     emptyState.classList.add("hidden");
     app.classList.remove("hidden");
 
-    // Source selector if multiple Lower Third sources exist
     if (sources.length > 1) {
       singleSrcLabel.classList.add("hidden");
       srcSelect.classList.remove("hidden");
@@ -494,7 +565,6 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
       singleSrcLabel.textContent = src.name || "Lower Third";
     }
 
-    // Status badge + Single Smart Show/Hide Toggle Button
     if (src.showing) {
       statusBadge.classList.add("live");
       statusText.textContent = "ON AIR";
@@ -507,7 +577,6 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
       toggleBtn.innerHTML = "&#9654; Show";
     }
 
-    // Speaker dropdown (avoid rebuilding while user is focused unless list changed)
     const sig = src.id + "::" + src.speakers.map((sp, i) => (i + 1) + ":" + sp.name + "|" + sp.role).join("\n");
     if (sig !== lastSpeakerSig) {
       lastSpeakerSig = sig;
@@ -524,15 +593,16 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     }
   }
 
-  async function fetchState() {
-    try {
-      const r = await fetch("/api/state", { cache: "no-store" });
-      if (!r.ok) return;
-      const data = await r.json();
-      if (data.theme) document.body.dataset.theme = data.theme;
-      sources = data.sources || [];
-      render();
-    } catch (_) {}
+  function connectEvents() {
+    if (es) { try { es.close(); } catch (_) {} }
+    es = new EventSource("/api/events");
+    es.onmessage = (ev) => {
+      try { applyState(JSON.parse(ev.data)); } catch (_) {}
+    };
+    es.onerror = () => {
+      try { es.close(); } catch (_) {}
+      setTimeout(connectEvents, 1500);
+    };
   }
 
   async function sendAction(params) {
@@ -546,10 +616,7 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
         body: body.toString(),
       });
       if (r.ok) {
-        const data = await r.json();
-        if (data.theme) document.body.dataset.theme = data.theme;
-        sources = data.sources || [];
-        render();
+        applyState(await r.json());
       }
     } catch (_) {}
   }
@@ -591,9 +658,22 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
     addForm.classList.add("hidden");
   });
 
-  fetchState();
-  setInterval(fetchState, 400);
+  connectEvents();
 </script>
 </body>
 </html>
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_form_and_json_helpers() {
+        let params = parse_form("id=123&action=add&name=Wafi+Pratama&role=Host%20%26%20MC");
+        assert_eq!(get_param(&params, "id"), Some("123"));
+        assert_eq!(get_param(&params, "name"), Some("Wafi Pratama"));
+        assert_eq!(get_param(&params, "role"), Some("Host & MC"));
+        assert_eq!(json_escape("A \"B\" \\ C\nD"), "A \\\"B\\\" \\\\ C\\nD");
+    }
+}

@@ -10,6 +10,8 @@ pub type obs_data_t = c_void;
 pub type obs_properties_t = c_void;
 pub type obs_property_t = c_void;
 pub type gs_effect_t = c_void;
+pub type gs_technique_t = c_void;
+pub type gs_eparam_t = c_void;
 pub type gs_texture_t = c_void;
 
 // Constants from libobs
@@ -17,6 +19,7 @@ pub const LIBOBS_API_VER_32: u32 = (32 << 24) | (0 << 16) | 0;
 
 pub const OBS_SOURCE_TYPE_INPUT: u32 = 0;
 pub const OBS_SOURCE_VIDEO: u32 = 1 << 0;
+pub const OBS_SOURCE_CUSTOM_DRAW: u32 = 1 << 3;
 pub const OBS_SOURCE_CONTROLLABLE_MEDIA: u32 = 1 << 13;
 
 pub const OBS_ICON_TYPE_TEXT: u32 = 10;
@@ -212,6 +215,24 @@ pub struct ObsApi {
         unsafe extern "C" fn(u32, u32, u32, u32, *const *const u8, u32) -> *mut gs_texture_t,
     pub gs_texture_destroy: unsafe extern "C" fn(*mut gs_texture_t),
     pub gs_texture_set_image: unsafe extern "C" fn(*mut gs_texture_t, *const u8, u32, bool),
+    pub gs_effect_create:
+        unsafe extern "C" fn(*const c_char, *const c_char, *mut *mut c_char) -> *mut gs_effect_t,
+    pub gs_effect_destroy: unsafe extern "C" fn(*mut gs_effect_t),
+    pub gs_effect_get_technique:
+        unsafe extern "C" fn(*const gs_effect_t, *const c_char) -> *mut gs_technique_t,
+    pub gs_technique_begin: unsafe extern "C" fn(*mut gs_technique_t) -> usize,
+    pub gs_technique_begin_pass: unsafe extern "C" fn(*mut gs_technique_t, usize) -> bool,
+    pub gs_technique_end_pass: unsafe extern "C" fn(*mut gs_technique_t),
+    pub gs_technique_end: unsafe extern "C" fn(*mut gs_technique_t),
+    pub gs_effect_get_param_by_name:
+        unsafe extern "C" fn(*const gs_effect_t, *const c_char) -> *mut gs_eparam_t,
+    pub gs_effect_set_texture: unsafe extern "C" fn(*mut gs_eparam_t, *mut gs_texture_t),
+    pub gs_effect_set_float: unsafe extern "C" fn(*mut gs_eparam_t, c_float),
+    pub gs_draw_sprite: unsafe extern "C" fn(*mut gs_texture_t, u32, u32, u32),
+    pub gs_matrix_push: unsafe extern "C" fn(),
+    pub gs_matrix_pop: unsafe extern "C" fn(),
+    pub gs_matrix_translate3f: unsafe extern "C" fn(c_float, c_float, c_float),
+    pub gs_matrix_scale3f: unsafe extern "C" fn(c_float, c_float, c_float),
     pub obs_source_draw: unsafe extern "C" fn(*mut gs_texture_t, c_int, c_int, u32, u32, bool),
     pub obs_source_get_settings: unsafe extern "C" fn(*mut obs_source_t) -> *mut obs_data_t,
     pub obs_source_get_name: unsafe extern "C" fn(*const obs_source_t) -> *const c_char,
@@ -304,6 +325,21 @@ pub fn init_obs_api() -> Result<&'static ObsApi, &'static str> {
             gs_texture_create: load_sym!(hmod, "gs_texture_create"),
             gs_texture_destroy: load_sym!(hmod, "gs_texture_destroy"),
             gs_texture_set_image: load_sym!(hmod, "gs_texture_set_image"),
+            gs_effect_create: load_sym!(hmod, "gs_effect_create"),
+            gs_effect_destroy: load_sym!(hmod, "gs_effect_destroy"),
+            gs_effect_get_technique: load_sym!(hmod, "gs_effect_get_technique"),
+            gs_technique_begin: load_sym!(hmod, "gs_technique_begin"),
+            gs_technique_begin_pass: load_sym!(hmod, "gs_technique_begin_pass"),
+            gs_technique_end_pass: load_sym!(hmod, "gs_technique_end_pass"),
+            gs_technique_end: load_sym!(hmod, "gs_technique_end"),
+            gs_effect_get_param_by_name: load_sym!(hmod, "gs_effect_get_param_by_name"),
+            gs_effect_set_texture: load_sym!(hmod, "gs_effect_set_texture"),
+            gs_effect_set_float: load_sym!(hmod, "gs_effect_set_float"),
+            gs_draw_sprite: load_sym!(hmod, "gs_draw_sprite"),
+            gs_matrix_push: load_sym!(hmod, "gs_matrix_push"),
+            gs_matrix_pop: load_sym!(hmod, "gs_matrix_pop"),
+            gs_matrix_translate3f: load_sym!(hmod, "gs_matrix_translate3f"),
+            gs_matrix_scale3f: load_sym!(hmod, "gs_matrix_scale3f"),
             obs_source_draw: load_sym!(hmod, "obs_source_draw"),
             obs_source_get_settings: load_sym!(hmod, "obs_source_get_settings"),
             obs_source_get_name: load_sym!(hmod, "obs_source_get_name"),
