@@ -1,11 +1,11 @@
-mod dock_server;
 mod gdiplus_ffi;
 mod obs_ffi;
+mod qt_dock;
 mod renderer;
 
 use std::ffi::{c_char, c_float, c_void, CStr, CString};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use obs_ffi::*;
 use renderer::*;
@@ -87,108 +87,26 @@ struct RegisteredSource {
 }
 
 static SOURCE_REGISTRY: OnceLock<Mutex<Vec<RegisteredSource>>> = OnceLock::new();
-static STATE_SIGNAL: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+static STATE_VERSION: AtomicU64 = AtomicU64::new(1);
 
 fn registry() -> &'static Mutex<Vec<RegisteredSource>> {
     SOURCE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn state_signal() -> &'static (Mutex<u64>, Condvar) {
-    STATE_SIGNAL.get_or_init(|| (Mutex::new(1), Condvar::new()))
-}
-
 pub fn notify_state_changed() {
-    let (lock, cvar) = state_signal();
-    if let Ok(mut ver) = lock.lock() {
-        *ver = ver.wrapping_add(1);
-        cvar.notify_all();
-    }
+    STATE_VERSION.fetch_add(1, Ordering::SeqCst);
 }
 
 pub fn current_state_version() -> u64 {
-    let (lock, _) = state_signal();
-    lock.lock().map(|v| *v).unwrap_or(0)
+    STATE_VERSION.load(Ordering::SeqCst)
 }
 
-pub fn wait_for_state_change(last_ver: u64, timeout: Duration) -> u64 {
-    let (lock, cvar) = state_signal();
-    let Ok(guard) = lock.lock() else {
-        return last_ver;
-    };
-    if *guard != last_ver {
-        return *guard;
-    }
-    match cvar.wait_timeout(guard, timeout) {
-        Ok((g, _)) => *g,
-        Err(_) => last_ver,
-    }
-}
-
-struct ThemeCache {
-    theme: &'static str,
-    last_checked: Option<Instant>,
-    last_mtime: Option<SystemTime>,
-}
-
-static THEME_CACHE: OnceLock<Mutex<ThemeCache>> = OnceLock::new();
-
-/// Cached OBS theme detector: checks file metadata at most once every 2 seconds
-/// and ONLY reads/parses `user.ini` when its `modified()` timestamp changes.
-pub fn detect_obs_theme() -> &'static str {
-    let cache_mutex = THEME_CACHE.get_or_init(|| {
-        Mutex::new(ThemeCache {
-            theme: "dark",
-            last_checked: None,
-            last_mtime: None,
-        })
-    });
-
-    let Ok(mut cache) = cache_mutex.lock() else {
-        return "dark";
-    };
-
-    let now = Instant::now();
-    if let Some(prev) = cache.last_checked {
-        if now.duration_since(prev) < Duration::from_secs(2) {
-            return cache.theme;
-        }
-    }
-    cache.last_checked = Some(now);
-
-    let Ok(appdata) = std::env::var("APPDATA") else {
-        return cache.theme;
-    };
-    let path = std::path::Path::new(&appdata).join("obs-studio").join("user.ini");
-    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    if mtime.is_some() && mtime == cache.last_mtime {
-        return cache.theme;
-    }
-    cache.last_mtime = mtime;
-
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        let mut in_appearance = false;
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                in_appearance = trimmed.eq_ignore_ascii_case("[Appearance]");
-                continue;
-            }
-            if in_appearance {
-                if let Some((k, v)) = trimmed.split_once('=') {
-                    if k.trim().eq_ignore_ascii_case("Theme") {
-                        let val = v.trim().to_ascii_lowercase();
-                        cache.theme = if val.contains("light") || val.contains("system") {
-                            "light"
-                        } else {
-                            "dark"
-                        };
-                        return cache.theme;
-                    }
-                }
-            }
-        }
-    }
-    cache.theme
+pub struct SourceSnapshot {
+    pub id: usize,
+    pub name: String,
+    pub showing: bool,
+    pub active_slot: i64,
+    pub speakers: Vec<(String, String)>,
 }
 
 struct LowerThirdSource {
@@ -395,11 +313,10 @@ fn acquire_registered(id: usize) -> Option<(*mut obs_source_t, Arc<Mutex<LowerTh
     }
 }
 
-pub fn dock_get_state_json() -> String {
-    let theme = detect_obs_theme();
+pub fn dock_get_snapshot() -> Vec<SourceSnapshot> {
     let snapshot: Vec<(usize, *mut obs_source_t, Arc<Mutex<LowerThirdInner>>)> = {
         let Ok(guard) = registry().lock() else {
-            return format!("{{\"theme\":\"{}\",\"sources\":[]}}", theme);
+            return Vec::new();
         };
         guard
             .iter()
@@ -414,11 +331,8 @@ pub fn dock_get_state_json() -> String {
             .collect()
     };
 
-    let mut out = format!("{{\"theme\":\"{}\",\"sources\":[", theme);
-    for (idx, (id, sref, inner_arc)) in snapshot.into_iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
+    let mut out = Vec::with_capacity(snapshot.len());
+    for (id, sref, inner_arc) in snapshot {
         let name = unsafe {
             let p = (obs().obs_source_get_name)(sref);
             let s = if p.is_null() {
@@ -440,26 +354,14 @@ pub fn dock_get_state_json() -> String {
             (false, 1, Vec::new())
         };
 
-        out.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"showing\":{},\"active_slot\":{},\"speakers\":[",
+        out.push(SourceSnapshot {
             id,
-            dock_server::json_escape(&name),
-            if showing { "true" } else { "false" },
-            active_slot
-        ));
-        for (si, (sn, sr)) in speakers.iter().enumerate() {
-            if si > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"name\":\"{}\",\"role\":\"{}\"}}",
-                dock_server::json_escape(sn),
-                dock_server::json_escape(sr)
-            ));
-        }
-        out.push_str("]}");
+            name,
+            showing,
+            active_slot,
+            speakers,
+        });
     }
-    out.push_str("]}");
     out
 }
 
@@ -1736,18 +1638,20 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     };
 
     (obs().obs_register_source_s)(&info, std::mem::size_of::<obs_source_info>());
-    dock_server::start();
+    let dock_ok = qt_dock::register_native_dock();
     (obs().blog)(
         LOG_INFO,
-        b"[obs-lower-third] Native Lower Third plugin (GPU 2-layer + dynamic canvas + SSE Dock) loaded (v0.7.0)\0"
-            .as_ptr() as *const c_char,
+        if dock_ok {
+            b"[obs-lower-third] Native Lower Third plugin + Pure Native Qt6 Dock loaded (v0.8.0)\0".as_ptr() as *const c_char
+        } else {
+            b"[obs-lower-third] Native Lower Third plugin loaded (v0.8.0, native Qt6 dock unavailable)\0".as_ptr() as *const c_char
+        },
     );
     true
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn obs_module_unload() {
-    dock_server::stop();
-    notify_state_changed();
+    qt_dock::unregister_native_dock();
     gdiplus_ffi::shutdown();
 }

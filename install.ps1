@@ -17,38 +17,25 @@ if ($obsProc) {
 $pluginDir = "C:\ProgramData\obs-studio\plugins\obs-lower-third\bin\64bit"
 New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
 Copy-Item -Force $srcDll (Join-Path $pluginDir "obs-lower-third.dll")
-Write-Host "Installed DLL to: $(Join-Path $pluginDir 'obs-lower-third.dll')"
+Write-Host "Installed Native OBS Plugin DLL to: $(Join-Path $pluginDir 'obs-lower-third.dll')"
 
-# Auto-register "Lower Third Control" Dock in OBS user.ini (ExtraBrowserDocks)
+# Clean up legacy Browser Dock entry from user.ini if present (v0.8.0 uses pure Native Qt6 Dock!)
 $userIni = Join-Path $env:APPDATA "obs-studio\user.ini"
-$dockUrl = "http://127.0.0.1:17420/dock"
+$oldUrl = "http://127.0.0.1:17420/dock"
 if (Test-Path $userIni) {
     $lines = Get-Content -Path $userIni -Encoding UTF8
     $updated = $false
     $newLines = New-Object System.Collections.Generic.List[string]
     foreach ($line in $lines) {
-        if ($line -match '^ExtraBrowserDocks=(.*)$') {
-            $jsonRaw = $Matches[1].Trim()
-            if ($jsonRaw -notlike "*$dockUrl*") {
-                try {
-                    $arr = @($jsonRaw | ConvertFrom-Json)
-                    $arr += [PSCustomObject]@{
-                        title = "Lower Third Control"
-                        url   = $dockUrl
-                        uuid  = "c4f9b2a17e3d49b8a1d5e2f7c8b90421"
-                    }
-                    $newJson = ConvertTo-Json -InputObject $arr -Compress
-                    $newLines.Add("ExtraBrowserDocks=$newJson")
-                    $updated = $true
-                    Write-Host "Registered OBS Dock: 'Lower Third Control' ($dockUrl)"
-                    continue
-                } catch {
-                    Write-Warning "Could not parse ExtraBrowserDocks JSON; add manually in OBS Docks -> Custom Browser Docks -> $dockUrl"
-                }
-            } else {
-                Write-Host "OBS Dock 'Lower Third Control' is already registered."
+        if ($line -match '^ExtraBrowserDocks=(.*)$' -and $line -like "*$oldUrl*") {
+            try {
+                $arr = @($Matches[1].Trim() | ConvertFrom-Json) | Where-Object { $_.url -ne $oldUrl }
+                $newJson = if ($arr.Count -eq 0) { "[]" } else { ConvertTo-Json -InputObject @($arr) -Compress }
+                $newLines.Add("ExtraBrowserDocks=$newJson")
                 $updated = $true
-            }
+                Write-Host "Removed legacy Browser Dock entry from user.ini (replaced by Native Qt6 Dock)."
+                continue
+            } catch {}
         }
         $newLines.Add($line)
     }
@@ -57,4 +44,4 @@ if (Test-Path $userIni) {
     }
 }
 
-Write-Host "Done! Open OBS Studio -> Menu 'Docks' -> check 'Lower Third Control'."
+Write-Host "Done! Open OBS Studio -> Menu 'Docks' -> check 'Lower Third Control' (100% Native Qt6 Dock!)."

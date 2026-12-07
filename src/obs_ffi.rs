@@ -375,6 +375,8 @@ pub struct ObsFrontendApi {
     pub obs_frontend_get_current_scene: unsafe extern "C" fn() -> *mut obs_source_t,
     pub obs_frontend_get_current_preview_scene: unsafe extern "C" fn() -> *mut obs_source_t,
     pub obs_frontend_open_source_properties: unsafe extern "C" fn(*mut obs_source_t),
+    pub obs_frontend_add_dock_by_id: unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void) -> bool,
+    pub obs_frontend_remove_dock: unsafe extern "C" fn(*const c_char),
 }
 
 unsafe impl Sync for ObsFrontendApi {}
@@ -394,13 +396,17 @@ pub fn init_obs_frontend_api() -> Option<&'static ObsFrontendApi> {
         let get_cur = GetProcAddress(hmod, b"obs_frontend_get_current_scene\0".as_ptr() as *const c_char);
         let get_prev = GetProcAddress(hmod, b"obs_frontend_get_current_preview_scene\0".as_ptr() as *const c_char);
         let open_props = GetProcAddress(hmod, b"obs_frontend_open_source_properties\0".as_ptr() as *const c_char);
-        if get_cur.is_null() || get_prev.is_null() || open_props.is_null() {
+        let add_dock = GetProcAddress(hmod, b"obs_frontend_add_dock_by_id\0".as_ptr() as *const c_char);
+        let rem_dock = GetProcAddress(hmod, b"obs_frontend_remove_dock\0".as_ptr() as *const c_char);
+        if get_cur.is_null() || get_prev.is_null() || open_props.is_null() || add_dock.is_null() || rem_dock.is_null() {
             return None;
         }
         let api = ObsFrontendApi {
             obs_frontend_get_current_scene: std::mem::transmute(get_cur),
             obs_frontend_get_current_preview_scene: std::mem::transmute(get_prev),
             obs_frontend_open_source_properties: std::mem::transmute(open_props),
+            obs_frontend_add_dock_by_id: std::mem::transmute(add_dock),
+            obs_frontend_remove_dock: std::mem::transmute(rem_dock),
         };
         let _ = OBS_FRONTEND_API.set(api);
         OBS_FRONTEND_API.get()
