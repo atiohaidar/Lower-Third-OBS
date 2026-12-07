@@ -31,6 +31,13 @@ pub struct GdiplusStartupInput {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+pub struct PointF {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct RectF {
     pub x: f32,
     pub y: f32,
@@ -94,6 +101,7 @@ pub struct GdiplusApi {
     pub GdipAddPathArc: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32, f32, f32) -> i32,
     pub GdipAddPathLine: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
     pub GdipAddPathRectangle: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
+    pub GdipAddPathPolygon: unsafe extern "system" fn(*mut c_void, *const PointF, i32) -> i32,
     pub GdipClosePathFigure: unsafe extern "system" fn(*mut c_void) -> i32,
     pub GdipFillPath: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
     pub GdipDrawPath: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
@@ -105,6 +113,8 @@ pub struct GdiplusApi {
     pub GdipCreateFont: unsafe extern "system" fn(*const c_void, f32, i32, i32, *mut *mut c_void) -> i32,
     pub GdipDeleteFont: unsafe extern "system" fn(*mut c_void) -> i32,
     pub GdipCreateStringFormat: unsafe extern "system" fn(i32, u16, *mut *mut c_void) -> i32,
+    pub GdipStringFormatGetGenericTypographic: unsafe extern "system" fn(*mut *mut c_void) -> i32,
+    pub GdipCloneStringFormat: unsafe extern "system" fn(*const c_void, *mut *mut c_void) -> i32,
     pub GdipDeleteStringFormat: unsafe extern "system" fn(*mut c_void) -> i32,
     pub GdipSetStringFormatFlags: unsafe extern "system" fn(*mut c_void, i32) -> i32,
     pub GdipMeasureString: unsafe extern "system" fn(
@@ -224,6 +234,7 @@ pub fn startup() -> bool {
                 GdipAddPathArc: load_gdip!(h, "GdipAddPathArc"),
                 GdipAddPathLine: load_gdip!(h, "GdipAddPathLine"),
                 GdipAddPathRectangle: load_gdip!(h, "GdipAddPathRectangle"),
+                GdipAddPathPolygon: load_gdip!(h, "GdipAddPathPolygon"),
                 GdipClosePathFigure: load_gdip!(h, "GdipClosePathFigure"),
                 GdipFillPath: load_gdip!(h, "GdipFillPath"),
                 GdipDrawPath: load_gdip!(h, "GdipDrawPath"),
@@ -235,6 +246,8 @@ pub fn startup() -> bool {
                 GdipCreateFont: load_gdip!(h, "GdipCreateFont"),
                 GdipDeleteFont: load_gdip!(h, "GdipDeleteFont"),
                 GdipCreateStringFormat: load_gdip!(h, "GdipCreateStringFormat"),
+                GdipStringFormatGetGenericTypographic: load_gdip!(h, "GdipStringFormatGetGenericTypographic"),
+                GdipCloneStringFormat: load_gdip!(h, "GdipCloneStringFormat"),
                 GdipDeleteStringFormat: load_gdip!(h, "GdipDeleteStringFormat"),
                 GdipSetStringFormatFlags: load_gdip!(h, "GdipSetStringFormatFlags"),
                 GdipMeasureString: load_gdip!(h, "GdipMeasureString"),
@@ -290,6 +303,37 @@ pub fn shutdown() {
 
 pub fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub unsafe fn create_slanted_rect_path(x: f32, y: f32, w: f32, h: f32, slant: f32) -> *mut c_void {
+    let g = gdip();
+    let mut path: *mut c_void = std::ptr::null_mut();
+    (g.GdipCreatePath)(FILL_MODE_WINDING, &mut path);
+    if path.is_null() {
+        return path;
+    }
+    let pts = [
+        PointF { x: x + slant, y },
+        PointF { x: x + w + slant, y },
+        PointF { x: x + w, y: y + h },
+        PointF { x, y: y + h },
+    ];
+    (g.GdipAddPathPolygon)(path, pts.as_ptr(), 4);
+    path
+}
+
+pub unsafe fn create_typographic_format() -> *mut c_void {
+    let g = gdip();
+    let mut generic: *mut c_void = std::ptr::null_mut();
+    let mut cloned: *mut c_void = std::ptr::null_mut();
+    if (g.GdipStringFormatGetGenericTypographic)(&mut generic) == 0 && !generic.is_null() {
+        if (g.GdipCloneStringFormat)(generic, &mut cloned) == 0 && !cloned.is_null() {
+            (g.GdipSetStringFormatFlags)(cloned, STRING_FORMAT_FLAGS_NO_WRAP);
+            return cloned;
+        }
+    }
+    (g.GdipCreateStringFormat)(STRING_FORMAT_FLAGS_NO_WRAP, 0, &mut cloned);
+    cloned
 }
 
 pub unsafe fn create_rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> *mut c_void {

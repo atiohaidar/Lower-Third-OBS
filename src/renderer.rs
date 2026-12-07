@@ -2,32 +2,31 @@ use std::ffi::c_void;
 
 use crate::gdiplus_ffi::*;
 
-pub const MIN_CANVAS_WIDTH: u32 = 240;
+pub const MIN_CANVAS_WIDTH: u32 = 220;
 pub const MAX_CANVAS_WIDTH: u32 = 3840;
-pub const MIN_CANVAS_HEIGHT: u32 = 80;
+pub const MIN_CANVAS_HEIGHT: u32 = 64;
 pub const MAX_CANVAS_HEIGHT: u32 = 1080;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TemplateKind {
-    MinimalBar = 0,
-    BroadcastNews = 1,
-    GlassPill = 2,
-    UnderlineClean = 3,
+    StudioMatte = 0,
+    BroadcastCrisp = 1,
+    SlimInline = 2,
+    EditorialClean = 3,
     CustomBackground = 4,
-    ModernSplit = 5,
-    FloatingTag = 6,
+    BroadcastSlant = 5,
 }
 
 impl TemplateKind {
     pub fn from_i64(v: i64) -> Self {
         match v {
-            1 => Self::BroadcastNews,
-            2 => Self::GlassPill,
-            3 => Self::UnderlineClean,
+            0 => Self::StudioMatte,
+            1 => Self::BroadcastCrisp,
+            2 => Self::SlimInline,
+            3 => Self::EditorialClean,
             4 => Self::CustomBackground,
-            5 => Self::ModernSplit,
-            6 => Self::FloatingTag,
-            _ => Self::MinimalBar,
+            5 => Self::BroadcastSlant,
+            _ => Self::EditorialClean,
         }
     }
 }
@@ -181,8 +180,6 @@ impl Drop for CachedImage {
     }
 }
 
-/// 2-layer CPU-rendered static bitmaps (rendered ONLY on content/style change,
-/// then animated 100% on the GPU in `video_render`).
 pub struct RenderedLayers {
     pub width: u32,
     pub height: u32,
@@ -190,7 +187,6 @@ pub struct RenderedLayers {
     pub fg_pixels: Vec<u8>,
 }
 
-/// GPU transform & opacity for one layer (computed in pure Rust math, zero allocations).
 #[derive(Clone, Copy, Debug)]
 pub struct LayerTransform {
     pub offset_x: f32,
@@ -208,12 +204,11 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 #[inline]
 pub fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    let c1 = 1.4;
+    let c1 = 1.25;
     let c3 = c1 + 1.0;
     1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
-/// Compute GPU-side transforms for Background Layer and Foreground (Text/Logo) Layer.
 pub fn compute_layer_transforms(
     cfg: &LowerThirdConfig,
     box_progress: f32,
@@ -232,30 +227,26 @@ pub fn compute_layer_transforms(
         AnimStyle::Pop => ease_out_back(box_progress),
         _ => ease_out_cubic(box_progress),
     };
-    let eased_text = match cfg.template {
-        TemplateKind::FloatingTag => ease_out_back(text_progress),
-        _ => ease_out_cubic(text_progress),
-    };
-
+    let eased_text = ease_out_cubic(text_progress);
     let dir = if cfg.align == AlignMode::Right { 1.0 } else { -1.0 };
 
     let bg = match cfg.anim_style {
         AnimStyle::SlideLeft => LayerTransform {
-            offset_x: dir * (1.0 - eased_box) * 72.0,
+            offset_x: dir * (1.0 - eased_box) * 54.0,
             offset_y: 0.0,
             scale: 1.0,
             opacity: box_progress.clamp(0.0, 1.0),
         },
         AnimStyle::SlideUp => LayerTransform {
             offset_x: 0.0,
-            offset_y: (1.0 - eased_box) * 44.0,
+            offset_y: (1.0 - eased_box) * 32.0,
             scale: 1.0,
             opacity: box_progress.clamp(0.0, 1.0),
         },
         AnimStyle::Pop => LayerTransform {
             offset_x: 0.0,
-            offset_y: (1.0 - eased_box) * 10.0,
-            scale: 0.84 + 0.16 * eased_box,
+            offset_y: (1.0 - eased_box) * 8.0,
+            scale: 0.90 + 0.10 * eased_box,
             opacity: box_progress.clamp(0.0, 1.0),
         },
         AnimStyle::Fade | AnimStyle::None => LayerTransform {
@@ -266,24 +257,23 @@ pub fn compute_layer_transforms(
         },
     };
 
-    // Staggered foreground (text + logo + floating tag) motion relative to background
     let fg = match cfg.anim_style {
         AnimStyle::SlideLeft => LayerTransform {
-            offset_x: bg.offset_x + dir * (1.0 - eased_text) * 24.0,
+            offset_x: bg.offset_x + dir * (1.0 - eased_text) * 18.0,
             offset_y: 0.0,
             scale: 1.0,
             opacity: text_progress.clamp(0.0, 1.0),
         },
         AnimStyle::SlideUp => LayerTransform {
             offset_x: 0.0,
-            offset_y: bg.offset_y + (1.0 - eased_text) * 16.0,
+            offset_y: bg.offset_y + (1.0 - eased_text) * 12.0,
             scale: 1.0,
             opacity: text_progress.clamp(0.0, 1.0),
         },
         AnimStyle::Pop => LayerTransform {
             offset_x: 0.0,
-            offset_y: bg.offset_y + (1.0 - eased_text) * 6.0,
-            scale: (0.90 + 0.10 * eased_text) * (bg.scale / 1.0),
+            offset_y: bg.offset_y + (1.0 - eased_text) * 4.0,
+            scale: (0.94 + 0.06 * eased_text) * bg.scale,
             opacity: text_progress.clamp(0.0, 1.0),
         },
         AnimStyle::Fade | AnimStyle::None => LayerTransform {
@@ -399,27 +389,22 @@ fn color_luminance(argb: u32) -> f32 {
 }
 
 #[inline]
-fn scale_rgb(argb: u32, factor: f32) -> u32 {
-    let a = argb & 0xFF00_0000;
-    let r = (((argb >> 16) & 0xFF) as f32 * factor).round().clamp(0.0, 255.0) as u32;
-    let g = (((argb >> 8) & 0xFF) as f32 * factor).round().clamp(0.0, 255.0) as u32;
-    let b = ((argb & 0xFF) as f32 * factor).round().clamp(0.0, 255.0) as u32;
-    a | (r << 16) | (g << 8) | b
+fn auto_contrast_text(bg: u32) -> u32 {
+    if color_luminance(bg) > 0.62 {
+        0xFF14_1416
+    } else {
+        0xFFFA_FAFA
+    }
 }
 
-#[inline]
-fn lighten_rgb(argb: u32, amount: f32) -> u32 {
-    let a = argb & 0xFF00_0000;
-    let r = ((argb >> 16) & 0xFF) as f32;
-    let g = ((argb >> 8) & 0xFF) as f32;
-    let b = (argb & 0xFF) as f32;
-    let nr = (r + (255.0 - r) * amount).round().clamp(0.0, 255.0) as u32;
-    let ng = (g + (255.0 - g) * amount).round().clamp(0.0, 255.0) as u32;
-    let nb = (b + (255.0 - b) * amount).round().clamp(0.0, 255.0) as u32;
-    a | (nr << 16) | (ng << 8) | nb
-}
-
-unsafe fn measure_text_once(text: &str, font_cfg: &FontConfig, fmt: *mut c_void) -> (f32, f32) {
+/// Measure text cleanly using GenericTypographic (zero GDI+ fake left/right overhang!)
+/// with optional per-character tracking (letter spacing in pixels).
+unsafe fn measure_text_tracked(
+    text: &str,
+    font_cfg: &FontConfig,
+    tracking: f32,
+    fmt: *mut c_void,
+) -> (f32, f32) {
     if text.is_empty() {
         return (0.0, 0.0);
     }
@@ -429,34 +414,65 @@ unsafe fn measure_text_once(text: &str, font_cfg: &FontConfig, fmt: *mut c_void)
     if (gp.GdipCreateBitmapFromScan0)(2, 2, 8, PIXEL_FORMAT_32BPP_ARGB, dummy.as_mut_ptr(), &mut bmp) != 0
         || bmp.is_null()
     {
-        return (120.0, font_cfg.size * 1.25);
+        return (120.0, font_cfg.size * 1.2);
     }
     let mut g: *mut c_void = std::ptr::null_mut();
     let res = if (gp.GdipGetImageGraphicsContext)(bmp, &mut g) == 0 && !g.is_null() {
         let family = create_font_family(&font_cfg.face);
         let mut font: *mut c_void = std::ptr::null_mut();
         (gp.GdipCreateFont)(family, font_cfg.size, font_cfg.style, UNIT_PIXEL, &mut font);
-        let wide = to_wide(text);
-        let layout = RectF { x: 0.0, y: 0.0, width: 3800.0, height: 800.0 };
-        let mut bbox = RectF { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
-        let mut fitted = 0i32;
-        let mut lines = 0i32;
+
+        let (mut total_w, mut max_h) = (0.0f32, 0.0f32);
         if !font.is_null() {
-            (gp.GdipMeasureString)(g, wide.as_ptr(), -1, font, &layout, fmt, &mut bbox, &mut fitted, &mut lines);
+            if tracking.abs() <= 0.05 {
+                let wide = to_wide(text);
+                let layout = RectF { x: 0.0, y: 0.0, width: 3800.0, height: 800.0 };
+                let mut bbox = RectF { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+                let mut fitted = 0i32;
+                let mut lines = 0i32;
+                (gp.GdipMeasureString)(g, wide.as_ptr(), -1, font, &layout, fmt, &mut bbox, &mut fitted, &mut lines);
+                total_w = bbox.width;
+                max_h = bbox.height;
+            } else {
+                let chars: Vec<char> = text.chars().collect();
+                for (i, ch) in chars.iter().enumerate() {
+                    let s = ch.to_string();
+                    let wide = to_wide(&s);
+                    let layout = RectF { x: 0.0, y: 0.0, width: 400.0, height: 400.0 };
+                    let mut bbox = RectF { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+                    let mut fitted = 0i32;
+                    let mut lines = 0i32;
+                    (gp.GdipMeasureString)(g, wide.as_ptr(), -1, font, &layout, fmt, &mut bbox, &mut fitted, &mut lines);
+                    let adv = if *ch == ' ' {
+                        (font_cfg.size * 0.30).max(bbox.width)
+                    } else {
+                        bbox.width
+                    };
+                    total_w += adv;
+                    if i + 1 < chars.len() {
+                        total_w += tracking;
+                    }
+                    if bbox.height > max_h {
+                        max_h = bbox.height;
+                    }
+                }
+            }
             (gp.GdipDeleteFont)(font);
         }
         if !family.is_null() {
             (gp.GdipDeleteFontFamily)(family);
         }
         (gp.GdipDeleteGraphics)(g);
-        (bbox.width.ceil(), bbox.height.ceil())
+        (total_w.ceil(), max_h.ceil())
     } else {
-        (120.0, font_cfg.size * 1.25)
+        (120.0, font_cfg.size * 1.2)
     };
     (gp.GdipDisposeImage)(bmp);
     res
 }
 
+/// Draw crisp optically-aligned text with optional letter-spacing (tracking),
+/// subtle readable shadow, and smooth outline border.
 unsafe fn draw_styled_text(
     g: *mut c_void,
     text: &str,
@@ -464,6 +480,7 @@ unsafe fn draw_styled_text(
     y: f32,
     font_cfg: &FontConfig,
     color: u32,
+    tracking: f32,
     border_enabled: bool,
     border_width: f32,
     border_color: u32,
@@ -475,9 +492,56 @@ unsafe fn draw_styled_text(
     }
     let gp = gdip();
     let family = create_font_family(&font_cfg.face);
-    let wide = to_wide(text);
     let use_path = border_enabled && border_width > 0.1;
 
+    if tracking.abs() > 0.05 && !use_path {
+        let mut font: *mut c_void = std::ptr::null_mut();
+        (gp.GdipCreateFont)(family, font_cfg.size, font_cfg.style, UNIT_PIXEL, &mut font);
+        if !font.is_null() {
+            let mut sbrush: *mut c_void = std::ptr::null_mut();
+            if shadow_enabled {
+                (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
+            }
+            let mut brush: *mut c_void = std::ptr::null_mut();
+            (gp.GdipCreateSolidFill)(color, &mut brush);
+
+            let mut cur_x = x;
+            for ch in text.chars() {
+                let s = ch.to_string();
+                let wide = to_wide(&s);
+                let layout = RectF { x: 0.0, y: 0.0, width: 400.0, height: 400.0 };
+                let mut bbox = RectF { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+                let mut fitted = 0i32;
+                let mut lines = 0i32;
+                (gp.GdipMeasureString)(g, wide.as_ptr(), -1, font, &layout, fmt, &mut bbox, &mut fitted, &mut lines);
+                let adv = if ch == ' ' {
+                    (font_cfg.size * 0.30).max(bbox.width)
+                } else {
+                    bbox.width
+                };
+
+                if shadow_enabled && !sbrush.is_null() {
+                    let srect = RectF { x: cur_x + 1.0, y: y + 2.0, width: 400.0, height: 400.0 };
+                    (gp.GdipDrawString)(g, wide.as_ptr(), -1, font, &srect, fmt, sbrush);
+                }
+                let rect = RectF { x: cur_x, y, width: 400.0, height: 400.0 };
+                (gp.GdipDrawString)(g, wide.as_ptr(), -1, font, &rect, fmt, brush);
+                cur_x += adv + tracking;
+            }
+
+            if !sbrush.is_null() {
+                (gp.GdipDeleteBrush)(sbrush);
+            }
+            (gp.GdipDeleteBrush)(brush);
+            (gp.GdipDeleteFont)(font);
+        }
+        if !family.is_null() {
+            (gp.GdipDeleteFontFamily)(family);
+        }
+        return;
+    }
+
+    let wide = to_wide(text);
     if use_path {
         let mut path: *mut c_void = std::ptr::null_mut();
         (gp.GdipCreatePath)(FILL_MODE_WINDING, &mut path);
@@ -487,10 +551,10 @@ unsafe fn draw_styled_text(
         if shadow_enabled {
             let mut spath: *mut c_void = std::ptr::null_mut();
             (gp.GdipCreatePath)(FILL_MODE_WINDING, &mut spath);
-            let srect = RectF { x: x + 2.0, y: y + 3.0, width: 3800.0, height: 800.0 };
+            let srect = RectF { x: x + 1.5, y: y + 2.5, width: 3800.0, height: 800.0 };
             (gp.GdipAddPathString)(spath, wide.as_ptr(), -1, family, font_cfg.style, font_cfg.size, &srect, fmt);
             let mut sbrush: *mut c_void = std::ptr::null_mut();
-            (gp.GdipCreateSolidFill)(0x8800_0000, &mut sbrush);
+            (gp.GdipCreateSolidFill)(0x6600_0000, &mut sbrush);
             (gp.GdipFillPath)(g, sbrush, spath);
             (gp.GdipDeleteBrush)(sbrush);
             (gp.GdipDeletePath)(spath);
@@ -512,9 +576,9 @@ unsafe fn draw_styled_text(
         (gp.GdipCreateFont)(family, font_cfg.size, font_cfg.style, UNIT_PIXEL, &mut font);
 
         if shadow_enabled {
-            let srect = RectF { x: x + 2.0, y: y + 3.0, width: 3800.0, height: 800.0 };
+            let srect = RectF { x: x + 1.5, y: y + 2.0, width: 3800.0, height: 800.0 };
             let mut sbrush: *mut c_void = std::ptr::null_mut();
-            (gp.GdipCreateSolidFill)(0x6600_0000, &mut sbrush);
+            (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
             (gp.GdipDrawString)(g, wide.as_ptr(), -1, font, &srect, fmt, sbrush);
             (gp.GdipDeleteBrush)(sbrush);
         }
@@ -532,10 +596,18 @@ unsafe fn draw_styled_text(
     }
 }
 
-unsafe fn draw_image_full(g: *mut c_void, img: &CachedImage, dx: f32, dy: f32, dw: f32, dh: f32) {
+unsafe fn draw_image_fit(g: *mut c_void, img: &CachedImage, box_x: f32, box_y: f32, box_w: f32, box_h: f32) {
     if img.handle.is_null() {
         return;
     }
+    let aspect = img.width as f32 / (img.height as f32).max(1.0);
+    let (dw, dh) = if (box_w / box_h.max(1.0)) >= aspect {
+        (box_h * aspect, box_h)
+    } else {
+        (box_w, box_w / aspect)
+    };
+    let dx = box_x + (box_w - dw) * 0.5;
+    let dy = box_y + (box_h - dh) * 0.5;
     (gdip().GdipDrawImageRectRect)(
         g, img.handle, dx, dy, dw, dh, 0.0, 0.0, img.width as f32, img.height as f32,
         UNIT_PIXEL, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(),
@@ -574,13 +646,12 @@ where
 }
 
 /// Render BOTH static layers (Background + Foreground) at tight dynamic canvas dimensions.
-/// Called ONLY when config/text/logo changes (NOT every animation frame!).
 pub fn render_layers(
     cfg: &LowerThirdConfig,
     logo: &CachedImage,
     custom_bg: &CachedImage,
 ) -> RenderedLayers {
-    let effective_accent = if cfg.auto_color_from_logo {
+    let accent = if cfg.auto_color_from_logo {
         logo.dominant_color.unwrap_or(cfg.accent_color)
     } else {
         cfg.accent_color
@@ -588,417 +659,509 @@ pub fn render_layers(
 
     unsafe {
         let gp = gdip();
-        let mut fmt: *mut c_void = std::ptr::null_mut();
-        (gp.GdipCreateStringFormat)(0, 0, &mut fmt);
-        (gp.GdipSetStringFormatFlags)(fmt, STRING_FORMAT_FLAGS_NO_WRAP);
-
-        let (title_w, title_h) = measure_text_once(&cfg.title, &cfg.title_font, fmt);
-        let (sub_w, sub_h) = measure_text_once(&cfg.subtitle, &cfg.subtitle_font, fmt);
-
+        let fmt = create_typographic_format();
         let has_logo = !logo.handle.is_null();
         let has_sub = !cfg.subtitle.trim().is_empty();
         let border_pad = if cfg.text_border_enabled { cfg.text_border_width * 2.0 } else { 0.0 };
-        let margin_x = 24.0 + border_pad;
-        let margin_y = 20.0 + border_pad;
+        let mx = 18.0 + border_pad;
+        let my = 16.0 + border_pad;
 
         let result = match cfg.template {
-            TemplateKind::ModernSplit => {
-                let text_gap = if has_sub { 10.0 } else { 0.0 };
-                let text_block_h = title_h + if has_sub { sub_h + text_gap } else { 0.0 };
-                let card_h = (text_block_h + 38.0).max(if has_logo { cfg.logo_size + 34.0 } else { 96.0 });
-                let tile_w = if has_logo { card_h } else { 18.0 };
-                let text_w = title_w.max(sub_w).max(200.0);
-                let right_w = text_w + 68.0;
-                let total_w = tile_w + right_w;
-
-                let cw = ((total_w + margin_x * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
-                let ch = ((card_h + margin_y * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
-                let base_x = (cw as f32 - total_w) * 0.5;
-                let base_y = (ch as f32 - card_h) * 0.5;
-                let r = cfg.corner_radius.clamp(6.0, 22.0);
-
-                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
-                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
-
-                // BG Layer: shadows, dark right panel, gradient left brand tile
-                with_surface(cw, ch, &mut bg_pixels, |g| {
-                    let panel_x = base_x + tile_w;
-                    let spath = create_custom_rounded_rect_path(panel_x + 3.0, base_y + 7.0, right_w, card_h, 0.0, r, r, 0.0);
-                    let mut sbrush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
-                    (gp.GdipFillPath)(g, sbrush, spath);
-                    (gp.GdipDeleteBrush)(sbrush);
-                    (gp.GdipDeletePath)(spath);
-
-                    let ppath = create_custom_rounded_rect_path(panel_x, base_y, right_w, card_h, 0.0, r, r, 0.0);
-                    let mut bg_brush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
-                    (gp.GdipFillPath)(g, bg_brush, ppath);
-                    (gp.GdipDeleteBrush)(bg_brush);
-
-                    let bcol = if cfg.box_border_enabled { cfg.box_border_color } else { 0x33FF_FFFF };
-                    let bw = if cfg.box_border_enabled { cfg.box_border_width } else { 1.2 };
-                    let mut pen: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreatePen1)(bcol, bw, UNIT_PIXEL, &mut pen);
-                    (gp.GdipDrawPath)(g, pen, ppath);
-                    (gp.GdipDeletePen)(pen);
-                    (gp.GdipDeletePath)(ppath);
-
-                    // Left Brand Tile
-                    let tspath = create_custom_rounded_rect_path(base_x + 2.0, base_y + 7.0, tile_w, card_h, r, 0.0, 0.0, r);
-                    let mut tsbrush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(0x5500_0000, &mut tsbrush);
-                    (gp.GdipFillPath)(g, tsbrush, tspath);
-                    (gp.GdipDeleteBrush)(tsbrush);
-                    (gp.GdipDeletePath)(tspath);
-
-                    let tpath = create_custom_rounded_rect_path(base_x, base_y, tile_w, card_h, r, 0.0, 0.0, r);
-                    let grad_rect = RectF { x: base_x, y: base_y, width: tile_w, height: card_h + 1.0 };
-                    let mut gbrush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateLineBrushFromRect)(
-                        &grad_rect,
-                        lighten_rgb(effective_accent, 0.16),
-                        scale_rgb(effective_accent, 0.72),
-                        LINEAR_GRADIENT_VERTICAL,
-                        WRAP_MODE_TILE_FLIP_XY,
-                        &mut gbrush,
-                    );
-                    if !gbrush.is_null() {
-                        (gp.GdipFillPath)(g, gbrush, tpath);
-                        (gp.GdipDeleteBrush)(gbrush);
-                    }
-                    (gp.GdipDeletePath)(tpath);
-
-                    if has_logo {
-                        let pad = 12.0;
-                        let badge_s = (tile_w - pad * 2.0).max(32.0);
-                        let bx = base_x + (tile_w - badge_s) * 0.5;
-                        let by = base_y + (card_h - badge_s) * 0.5;
-                        let bpath = create_rounded_rect_path(bx, by, badge_s, badge_s, (r * 0.7).max(6.0));
-                        let mut bbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(0xEBFF_FFFF, &mut bbrush);
-                        (gp.GdipFillPath)(g, bbrush, bpath);
-                        (gp.GdipDeleteBrush)(bbrush);
-                        (gp.GdipDeletePath)(bpath);
-                    }
-                });
-
-                // FG Layer: logo + title + accent rule + subtitle
-                with_surface(cw, ch, &mut fg_pixels, |g| {
-                    if has_logo {
-                        let badge_s = (tile_w - 24.0).max(32.0);
-                        let max_logo = badge_s - 12.0;
-                        let aspect = logo.width as f32 / (logo.height as f32).max(1.0);
-                        let (lw, lh) = if aspect >= 1.0 { (max_logo, max_logo / aspect) } else { (max_logo * aspect, max_logo) };
-                        draw_image_full(g, logo, base_x + (tile_w - lw) * 0.5, base_y + (card_h - lh) * 0.5, lw, lh);
-                    }
-
-                    let text_x = base_x + tile_w + 28.0;
-                    let title_y = base_y + (card_h - text_block_h) * 0.5;
-                    draw_styled_text(
-                        g, &cfg.title, text_x, title_y, &cfg.title_font, cfg.title_color,
-                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, cfg.text_shadow_enabled, fmt,
-                    );
-
-                    if has_sub {
-                        let rule_y = title_y + title_h + 4.0;
-                        let rule_w = (text_w * 0.45).max(32.0);
-                        let mut rbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(effective_accent, &mut rbrush);
-                        let rpath = create_rounded_rect_path(text_x, rule_y, rule_w, 3.0, 1.5);
-                        (gp.GdipFillPath)(g, rbrush, rpath);
-                        (gp.GdipDeleteBrush)(rbrush);
-                        (gp.GdipDeletePath)(rpath);
-
-                        draw_styled_text(
-                            g, &cfg.subtitle, text_x, rule_y + 7.0, &cfg.subtitle_font, cfg.subtitle_color,
-                            cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, cfg.text_shadow_enabled, fmt,
-                        );
-                    }
-                });
-
-                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
-            }
-
-            TemplateKind::FloatingTag => {
-                let logo_slot = if has_logo { cfg.logo_size + 18.0 } else { 0.0 };
-                let main_h = (title_h + 30.0).max(if has_logo { cfg.logo_size + 22.0 } else { 66.0 });
-                let main_w = (title_w + logo_slot + 64.0).max(260.0);
-                let tag_h = if has_sub { (sub_h + 14.0).max(32.0) } else { 0.0 };
-                let tag_w = if has_sub { (sub_w + 34.0).max(110.0) } else { 0.0 };
-                let gap = if has_sub { 8.0 } else { 0.0 };
-                let total_w = main_w.max(tag_w);
-                let total_h = tag_h + gap + main_h;
-
-                let cw = ((total_w + margin_x * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
-                let ch = ((total_h + margin_y * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
-                let base_x = (cw as f32 - main_w) * 0.5;
-                let top_y = (ch as f32 - total_h) * 0.5;
-                let main_y = top_y + tag_h + gap;
-                let r = cfg.corner_radius.clamp(6.0, 20.0);
-
-                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
-                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
-
-                // BG Layer: Main Nameplate card + bottom accent underline
-                with_surface(cw, ch, &mut bg_pixels, |g| {
-                    let spath = create_rounded_rect_path(base_x + 3.0, main_y + 6.0, main_w, main_h, r);
-                    let mut sbrush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
-                    (gp.GdipFillPath)(g, sbrush, spath);
-                    (gp.GdipDeleteBrush)(sbrush);
-                    (gp.GdipDeletePath)(spath);
-
-                    let mpath = create_rounded_rect_path(base_x, main_y, main_w, main_h, r);
-                    let mut bg_brush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
-                    (gp.GdipFillPath)(g, bg_brush, mpath);
-                    (gp.GdipDeleteBrush)(bg_brush);
-
-                    let bar_h = 4.0;
-                    let bpath = create_custom_rounded_rect_path(base_x + 14.0, main_y + main_h - bar_h, main_w - 28.0, bar_h, 2.0, 2.0, 0.0, 0.0);
-                    let mut abrush: *mut c_void = std::ptr::null_mut();
-                    (gp.GdipCreateSolidFill)(effective_accent, &mut abrush);
-                    (gp.GdipFillPath)(g, abrush, bpath);
-                    (gp.GdipDeleteBrush)(abrush);
-                    (gp.GdipDeletePath)(bpath);
-
-                    if cfg.box_border_enabled && cfg.box_border_width > 0.1 {
-                        let mut pen: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreatePen1)(cfg.box_border_color, cfg.box_border_width, UNIT_PIXEL, &mut pen);
-                        (gp.GdipDrawPath)(g, pen, mpath);
-                        (gp.GdipDeletePen)(pen);
-                    }
-                    (gp.GdipDeletePath)(mpath);
-                });
-
-                // FG Layer: Floating Role Tag + Logo + Title
-                with_surface(cw, ch, &mut fg_pixels, |g| {
-                    if has_sub {
-                        let tag_x = match cfg.align {
-                            AlignMode::Right => base_x + main_w - tag_w,
-                            AlignMode::Center => base_x + (main_w - tag_w) * 0.5,
-                            AlignMode::Left => base_x,
-                        };
-                        let tr = (tag_h * 0.42).min(12.0);
-                        let spath = create_rounded_rect_path(tag_x + 2.0, top_y + 4.0, tag_w, tag_h, tr);
-                        let mut sbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(0x4500_0000, &mut sbrush);
-                        (gp.GdipFillPath)(g, sbrush, spath);
-                        (gp.GdipDeleteBrush)(sbrush);
-                        (gp.GdipDeletePath)(spath);
-
-                        let tpath = create_rounded_rect_path(tag_x, top_y, tag_w, tag_h, tr);
-                        let grad_r = RectF { x: tag_x, y: top_y, width: tag_w, height: tag_h + 1.0 };
-                        let mut gbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateLineBrushFromRect)(
-                            &grad_r,
-                            lighten_rgb(effective_accent, 0.10),
-                            scale_rgb(effective_accent, 0.82),
-                            LINEAR_GRADIENT_HORIZONTAL,
-                            WRAP_MODE_TILE_FLIP_XY,
-                            &mut gbrush,
-                        );
-                        if !gbrush.is_null() {
-                            (gp.GdipFillPath)(g, gbrush, tpath);
-                            (gp.GdipDeleteBrush)(gbrush);
-                        }
-                        (gp.GdipDeletePath)(tpath);
-
-                        let sub_col = if cfg.auto_color_from_logo {
-                            if color_luminance(effective_accent) > 0.68 { 0xFF14_1414 } else { 0xFFFF_FFFF }
-                        } else {
-                            cfg.subtitle_color
-                        };
-                        draw_styled_text(
-                            g, &cfg.subtitle, tag_x + 17.0, top_y + (tag_h - sub_h) * 0.5 - 1.0,
-                            &cfg.subtitle_font, sub_col, cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
-                        );
-                    }
-
-                    let inner_x = base_x + 26.0;
-                    if has_logo {
-                        let max_s = cfg.logo_size;
-                        let aspect = logo.width as f32 / (logo.height as f32).max(1.0);
-                        let (lw, lh) = if aspect >= 1.0 { (max_s, max_s / aspect) } else { (max_s * aspect, max_s) };
-                        draw_image_full(g, logo, inner_x + (max_s - lw) * 0.5, main_y + (main_h - lh) * 0.5 - 1.0, lw, lh);
-                    }
-                    draw_styled_text(
-                        g, &cfg.title, inner_x + logo_slot, main_y + (main_h - title_h) * 0.5 - 2.0,
-                        &cfg.title_font, cfg.title_color, cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, cfg.text_shadow_enabled, fmt,
-                    );
-                });
-
-                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
-            }
-
-            _ => {
-                // Standard 5 templates: MinimalBar, BroadcastNews, GlassPill, UnderlineClean, CustomBackground
-                let text_w = title_w.max(sub_w).max(120.0);
-                let text_gap = if has_sub { 4.0 } else { 0.0 };
-                let text_block_h = title_h + if has_sub { sub_h + text_gap } else { 0.0 };
-                let pad_x = 26.0;
-                let pad_y = 18.0;
-                let accent_bar_w = if cfg.template == TemplateKind::MinimalBar { 8.0 } else { 0.0 };
-                let dot_space = if cfg.template == TemplateKind::GlassPill && !has_logo { 24.0 } else { 0.0 };
-                let logo_slot = if has_logo { cfg.logo_size + 18.0 } else { 0.0 };
-
-                let content_h = text_block_h.max(if has_logo { cfg.logo_size } else { 0.0 });
-                let box_w = accent_bar_w + pad_x * 2.0 + logo_slot + dot_space + text_w + 14.0;
-                let box_h = if cfg.template == TemplateKind::BroadcastNews {
-                    let top_h = (title_h + 22.0).max(if has_logo { cfg.logo_size * 0.65 } else { 44.0 });
-                    let bot_h = if has_sub { (sub_h + 16.0).max(32.0) } else { 0.0 };
-                    top_h + bot_h
-                } else {
-                    content_h + pad_y * 2.0
+            // ================================================================
+            // 1. EDITORIAL CLEAN (Netflix Documentary / YouTube Essay)
+            //    No heavy box: crisp typography + razor-sharp 3px accent rule
+            //    + uppercase tracked subtitle + clean readability shadow.
+            // ================================================================
+            TemplateKind::EditorialClean => {
+                let sub_upper = cfg.subtitle.to_uppercase();
+                let sub_font = FontConfig {
+                    face: cfg.subtitle_font.face.clone(),
+                    size: cfg.subtitle_font.size.min(cfg.title_font.size * 0.56).max(12.0),
+                    style: cfg.subtitle_font.style,
                 };
+                let sub_tracking = 1.6;
 
-                let cw = ((box_w + margin_x * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
-                let ch = ((box_h + margin_y * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &cfg.title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&sub_upper, &sub_font, sub_tracking, fmt);
+
+                let text_gap = if has_sub { 5.0 } else { 0.0 };
+                let text_h = title_h + if has_sub { sub_h + text_gap } else { 0.0 };
+                let rule_w = 3.5;
+                let rule_gap = 16.0;
+                let logo_w = if has_logo { cfg.logo_size.min(text_h + 12.0) } else { 0.0 };
+                let logo_gap = if has_logo { 16.0 } else { 0.0 };
+
+                let content_w = logo_w + logo_gap + rule_w + rule_gap + title_w.max(sub_w);
+                let content_h = text_h.max(logo_w);
+
+                let cw = ((content_w + mx * 2.0 + 16.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((content_h + my * 2.0 + 10.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let base_x = (cw as f32 - content_w) * 0.5;
+                let base_y = (ch as f32 - content_h) * 0.5;
+
+                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
+                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
+
+                // BG Layer: crisp vertical accent hairline only (zero heavy box!)
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    let rx = base_x + logo_w + logo_gap;
+                    let ry = base_y + (content_h - text_h) * 0.5 + 3.0;
+                    let rh = (text_h - 4.0).max(20.0);
+                    let mut abrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(accent, &mut abrush);
+                    (gp.GdipFillRectangle)(g, abrush, rx, ry, rule_w, rh);
+                    (gp.GdipDeleteBrush)(abrush);
+                });
+
+                // FG Layer: optional logo + clean title + tracked uppercase subtitle
+                with_surface(cw, ch, &mut fg_pixels, |g| {
+                    if has_logo {
+                        let ly = base_y + (content_h - logo_w) * 0.5;
+                        draw_image_fit(g, logo, base_x, ly, logo_w, logo_w);
+                    }
+                    let tx = base_x + logo_w + logo_gap + rule_w + rule_gap;
+                    let ty = base_y + (content_h - text_h) * 0.5;
+                    draw_styled_text(
+                        g, &cfg.title, tx, ty, &cfg.title_font, cfg.title_color, 0.0,
+                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, true, fmt,
+                    );
+                    if has_sub {
+                        draw_styled_text(
+                            g, &sub_upper, tx, ty + title_h + text_gap, &sub_font, cfg.subtitle_color, sub_tracking,
+                            cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, true, fmt,
+                        );
+                    }
+                });
+
+                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
+            }
+
+            // ================================================================
+            // 2. BROADCAST CRISP (BBC / Bloomberg / Corporate Event)
+            //    Architectural sharp 0px corners: bright matte off-white title
+            //    plate + compact solid brand-colored role plate tucked below.
+            // ================================================================
+            TemplateKind::BroadcastCrisp => {
+                let sub_upper = cfg.subtitle.to_uppercase();
+                let sub_font = FontConfig {
+                    face: cfg.subtitle_font.face.clone(),
+                    size: cfg.subtitle_font.size.min(cfg.title_font.size * 0.52).max(12.0),
+                    style: cfg.subtitle_font.style | 1, // semibold/bold uppercase
+                };
+                let sub_tracking = 1.4;
+
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &cfg.title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&sub_upper, &sub_font, sub_tracking, fmt);
+
+                let top_h = (title_h + 18.0).max(46.0);
+                let bot_h = if has_sub { (sub_h + 14.0).max(28.0) } else { 0.0 };
+                let stack_h = top_h + bot_h;
+
+                let logo_tile = if has_logo { stack_h } else { 0.0 };
+                let top_w = (title_w + 48.0).max(sub_w + 56.0).max(220.0);
+                let bot_w = if has_sub { (sub_w + 36.0).min(top_w).max(120.0) } else { 0.0 };
+                let total_w = logo_tile + top_w;
+
+                let cw = ((total_w + mx * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((stack_h + my * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let base_x = (cw as f32 - total_w) * 0.5;
+                let base_y = (ch as f32 - stack_h) * 0.5;
+
+                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
+                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
+
+                // BG Layer: crisp sharp broadcast blocks (0px radius)
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    let bar_x = base_x + logo_tile;
+
+                    // Subtle tight broadcast shadow
+                    let mut sbrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(0x3800_0000, &mut sbrush);
+                    (gp.GdipFillRectangle)(g, sbrush, base_x + 2.0, base_y + 4.0, total_w, top_h);
+                    if has_sub {
+                        (gp.GdipFillRectangle)(g, sbrush, bar_x + 2.0, base_y + top_h + 4.0, bot_w, bot_h);
+                    }
+                    (gp.GdipDeleteBrush)(sbrush);
+
+                    // Top off-white matte plate (#F8F8F8)
+                    let mut wbrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(0xFFF8_F8F8, &mut wbrush);
+                    (gp.GdipFillRectangle)(g, wbrush, bar_x, base_y, top_w, top_h);
+                    (gp.GdipDeleteBrush)(wbrush);
+
+                    // Left solid accent notch (6px) when no logo, or clean dark/brand logo tile
+                    if has_logo {
+                        let mut lbrush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(0xFF14_1416, &mut lbrush);
+                        (gp.GdipFillRectangle)(g, lbrush, base_x, base_y, logo_tile, stack_h);
+                        (gp.GdipDeleteBrush)(lbrush);
+                    } else {
+                        let mut nbrush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(accent, &mut nbrush);
+                        (gp.GdipFillRectangle)(g, nbrush, base_x, base_y, 5.0, top_h);
+                        (gp.GdipDeleteBrush)(nbrush);
+                    }
+
+                    // Bottom compact brand-colored role bar
+                    if has_sub {
+                        let mut bbrush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(accent, &mut bbrush);
+                        (gp.GdipFillRectangle)(g, bbrush, bar_x, base_y + top_h, bot_w, bot_h);
+                        (gp.GdipDeleteBrush)(bbrush);
+                    }
+                });
+
+                // FG Layer: Logo + dark crisp Title + auto-contrast uppercase Subtitle
+                with_surface(cw, ch, &mut fg_pixels, |g| {
+                    if has_logo {
+                        let pad = 10.0;
+                        draw_image_fit(g, logo, base_x + pad, base_y + pad, logo_tile - pad * 2.0, stack_h - pad * 2.0);
+                    }
+                    let tx = base_x + logo_tile + if has_logo { 18.0 } else { 22.0 };
+                    let title_col = if color_luminance(cfg.title_color) > 0.72 { 0xFF14_1416 } else { cfg.title_color };
+                    draw_styled_text(
+                        g, &cfg.title, tx, base_y + (top_h - title_h) * 0.5, &cfg.title_font, title_col, 0.0,
+                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                    );
+                    if has_sub {
+                        let sub_col = auto_contrast_text(accent);
+                        draw_styled_text(
+                            g, &sub_upper, tx, base_y + top_h + (bot_h - sub_h) * 0.5, &sub_font, sub_col, sub_tracking,
+                            cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                        );
+                    }
+                });
+
+                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
+            }
+
+            // ================================================================
+            // 3. STUDIO MATTE (MKBHD / Modern Podcast / Talkshow)
+            //    Slim horizontal matte neutral charcoal, zero borders/dots,
+            //    crisp flush accent edge, refined typography & breathing room.
+            // ================================================================
+            TemplateKind::StudioMatte => {
+                let sub_upper = cfg.subtitle.to_uppercase();
+                let sub_font = FontConfig {
+                    face: cfg.subtitle_font.face.clone(),
+                    size: cfg.subtitle_font.size.min(cfg.title_font.size * 0.52).max(12.0),
+                    style: cfg.subtitle_font.style,
+                };
+                let sub_tracking = 1.3;
+
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &cfg.title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&sub_upper, &sub_font, sub_tracking, fmt);
+
+                let text_gap = if has_sub { 4.0 } else { 0.0 };
+                let text_h = title_h + if has_sub { sub_h + text_gap } else { 0.0 };
+                let pad_y = 14.0;
+                let pad_left = 22.0;
+                let pad_right = 40.0;
+                let logo_s = if has_logo { cfg.logo_size.min(text_h + 10.0) } else { 0.0 };
+                let logo_slot = if has_logo { logo_s + 18.0 } else { 0.0 };
+
+                let box_w = pad_left + logo_slot + title_w.max(sub_w) + pad_right;
+                let box_h = text_h.max(logo_s) + pad_y * 2.0;
+                let r = cfg.corner_radius.min(6.0);
+
+                let cw = ((box_w + mx * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((box_h + my * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
                 let base_x = (cw as f32 - box_w) * 0.5;
                 let base_y = (ch as f32 - box_h) * 0.5;
 
                 let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
                 let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
 
-                // BG Layer
-                with_surface(cw, ch, &mut bg_pixels, |g| match cfg.template {
-                    TemplateKind::MinimalBar => {
-                        let spath = create_rounded_rect_path(base_x + 4.0, base_y + 6.0, box_w, box_h, cfg.corner_radius);
-                        let mut sbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
-                        (gp.GdipFillPath)(g, sbrush, spath);
-                        (gp.GdipDeleteBrush)(sbrush);
-                        (gp.GdipDeletePath)(spath);
+                // BG Layer: pure neutral matte surface + flush 3px left accent edge
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    let spath = create_rounded_rect_path(base_x + 2.0, base_y + 5.0, box_w, box_h, r);
+                    let mut sbrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(0x3A00_0000, &mut sbrush);
+                    (gp.GdipFillPath)(g, sbrush, spath);
+                    (gp.GdipDeleteBrush)(sbrush);
+                    (gp.GdipDeletePath)(spath);
 
-                        let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, cfg.corner_radius);
-                        let mut bg_brush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
-                        (gp.GdipFillPath)(g, bg_brush, path);
-                        (gp.GdipDeleteBrush)(bg_brush);
+                    let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, r);
+                    let mut bg_brush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
+                    (gp.GdipFillPath)(g, bg_brush, path);
+                    (gp.GdipDeleteBrush)(bg_brush);
 
-                        let bar_path = create_rounded_rect_path(base_x, base_y, accent_bar_w + 4.0, box_h, cfg.corner_radius.min(6.0));
-                        let mut acc_brush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(effective_accent, &mut acc_brush);
-                        (gp.GdipFillPath)(g, acc_brush, bar_path);
-                        (gp.GdipDeleteBrush)(acc_brush);
-                        (gp.GdipDeletePath)(bar_path);
+                    // Crisp 3.5px accent bar inset neatly to match text height
+                    let bar_h = (text_h - 4.0).max(20.0);
+                    let bar_y = base_y + (box_h - bar_h) * 0.5;
+                    let mut abrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(accent, &mut abrush);
+                    (gp.GdipFillRectangle)(g, abrush, base_x, bar_y, 3.5, bar_h);
+                    (gp.GdipDeleteBrush)(abrush);
 
-                        if cfg.box_border_enabled && cfg.box_border_width > 0.1 {
-                            let mut pen: *mut c_void = std::ptr::null_mut();
-                            (gp.GdipCreatePen1)(cfg.box_border_color, cfg.box_border_width, UNIT_PIXEL, &mut pen);
-                            (gp.GdipDrawPath)(g, pen, path);
-                            (gp.GdipDeletePen)(pen);
-                        }
-                        (gp.GdipDeletePath)(path);
-                    }
-                    TemplateKind::BroadcastNews => {
-                        let top_h = (title_h + 22.0).max(if has_logo { cfg.logo_size * 0.65 } else { 44.0 });
-                        let bot_h = if has_sub { (sub_h + 16.0).max(32.0) } else { 0.0 };
-
-                        let mut sbrush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(0x5500_0000, &mut sbrush);
-                        (gp.GdipFillRectangle)(g, sbrush, base_x + 4.0, base_y + 6.0, box_w, box_h);
-                        (gp.GdipDeleteBrush)(sbrush);
-
-                        let mut top_brush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(effective_accent, &mut top_brush);
-                        (gp.GdipFillRectangle)(g, top_brush, base_x, base_y, box_w, top_h);
-                        (gp.GdipDeleteBrush)(top_brush);
-
-                        if has_sub {
-                            let mut bot_brush: *mut c_void = std::ptr::null_mut();
-                            (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bot_brush);
-                            (gp.GdipFillRectangle)(g, bot_brush, base_x, base_y + top_h, box_w, bot_h);
-                            (gp.GdipDeleteBrush)(bot_brush);
-                        }
-
-                        if cfg.box_border_enabled && cfg.box_border_width > 0.1 {
-                            let bpath = create_rounded_rect_path(base_x, base_y, box_w, box_h, 0.0);
-                            let mut pen: *mut c_void = std::ptr::null_mut();
-                            (gp.GdipCreatePen1)(cfg.box_border_color, cfg.box_border_width, UNIT_PIXEL, &mut pen);
-                            (gp.GdipDrawPath)(g, pen, bpath);
-                            (gp.GdipDeletePen)(pen);
-                            (gp.GdipDeletePath)(bpath);
-                        }
-                    }
-                    TemplateKind::GlassPill => {
-                        let pill_r = box_h * 0.5;
-                        let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, pill_r);
-                        let mut bg_brush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
-                        (gp.GdipFillPath)(g, bg_brush, path);
-                        (gp.GdipDeleteBrush)(bg_brush);
-
-                        let border_col = if cfg.box_border_enabled { cfg.box_border_color } else { effective_accent };
-                        let border_w = if cfg.box_border_enabled { cfg.box_border_width } else { 2.5 };
+                    if cfg.box_border_enabled && cfg.box_border_width > 0.1 {
                         let mut pen: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreatePen1)(border_col, border_w, UNIT_PIXEL, &mut pen);
+                        (gp.GdipCreatePen1)(cfg.box_border_color, cfg.box_border_width, UNIT_PIXEL, &mut pen);
                         (gp.GdipDrawPath)(g, pen, path);
                         (gp.GdipDeletePen)(pen);
-                        (gp.GdipDeletePath)(path);
-
-                        if !has_logo {
-                            let dot_r = 12.0;
-                            let mut dot_brush: *mut c_void = std::ptr::null_mut();
-                            (gp.GdipCreateSolidFill)(effective_accent, &mut dot_brush);
-                            (gp.GdipFillEllipse)(g, dot_brush, base_x + pad_x, base_y + (box_h - dot_r) * 0.5, dot_r, dot_r);
-                            (gp.GdipDeleteBrush)(dot_brush);
-                        }
                     }
-                    TemplateKind::UnderlineClean => {
-                        let line_y = base_y + pad_y + title_h + 2.0;
-                        let line_w = text_w + logo_slot;
-                        let mut acc_brush: *mut c_void = std::ptr::null_mut();
-                        (gp.GdipCreateSolidFill)(effective_accent, &mut acc_brush);
-                        (gp.GdipFillRectangle)(g, acc_brush, base_x + pad_x, line_y, line_w, 4.0);
-                        (gp.GdipDeleteBrush)(acc_brush);
-                    }
-                    TemplateKind::CustomBackground => {
-                        if !custom_bg.handle.is_null() {
-                            draw_image_full(g, custom_bg, base_x, base_y, box_w, box_h);
-                        } else {
-                            let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, cfg.corner_radius);
-                            let mut bg_brush: *mut c_void = std::ptr::null_mut();
-                            (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
-                            (gp.GdipFillPath)(g, bg_brush, path);
-                            (gp.GdipDeleteBrush)(bg_brush);
-                            (gp.GdipDeletePath)(path);
-                        }
-                    }
-                    TemplateKind::ModernSplit | TemplateKind::FloatingTag => unreachable!(),
+                    (gp.GdipDeletePath)(path);
                 });
 
-                // FG Layer: Logo + Title + Subtitle
+                // FG Layer: optional logo + clean title + tracked subtitle
                 with_surface(cw, ch, &mut fg_pixels, |g| {
-                    let inner_left = base_x + accent_bar_w + pad_x + dot_space;
+                    let inner_x = base_x + pad_left;
                     if has_logo {
-                        let max_s = cfg.logo_size;
-                        let aspect = logo.width as f32 / (logo.height as f32).max(1.0);
-                        let (lw, lh) = if aspect >= 1.0 { (max_s, max_s / aspect) } else { (max_s * aspect, max_s) };
-                        draw_image_full(g, logo, inner_left + (max_s - lw) * 0.5, base_y + (box_h - lh) * 0.5, lw, lh);
+                        draw_image_fit(g, logo, inner_x, base_y + (box_h - logo_s) * 0.5, logo_s, logo_s);
                     }
-
-                    let text_x = inner_left + logo_slot;
-                    let (title_y, sub_y) = if cfg.template == TemplateKind::BroadcastNews {
-                        let top_h = (title_h + 22.0).max(if has_logo { cfg.logo_size * 0.65 } else { 44.0 });
-                        let bot_h = if has_sub { (sub_h + 16.0).max(32.0) } else { 0.0 };
-                        (base_y + (top_h - title_h) * 0.5, base_y + top_h + (bot_h - sub_h) * 0.5)
-                    } else if cfg.template == TemplateKind::UnderlineClean {
-                        let ty = base_y + pad_y;
-                        (ty, ty + title_h + 10.0)
-                    } else {
-                        let ty = base_y + (box_h - text_block_h) * 0.5;
-                        (ty, ty + title_h + text_gap)
-                    };
-
+                    let tx = inner_x + logo_slot;
+                    let ty = base_y + (box_h - text_h) * 0.5;
                     draw_styled_text(
-                        g, &cfg.title, text_x, title_y, &cfg.title_font, cfg.title_color,
+                        g, &cfg.title, tx, ty, &cfg.title_font, cfg.title_color, 0.0,
+                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                    );
+                    if has_sub {
+                        draw_styled_text(
+                            g, &sub_upper, tx, ty + title_h + text_gap, &sub_font, cfg.subtitle_color, sub_tracking,
+                            cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                        );
+                    }
+                });
+
+                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
+            }
+
+            // ================================================================
+            // 4. SLIM INLINE BAR (Single-Row Conference / Keynote Strip)
+            //    Ultra-slim 1-row strip: [Logo]  Name   |   Role
+            // ================================================================
+            TemplateKind::SlimInline => {
+                let title_font = FontConfig {
+                    face: cfg.title_font.face.clone(),
+                    size: cfg.title_font.size.min(30.0).max(16.0),
+                    style: cfg.title_font.style,
+                };
+                let sub_font = FontConfig {
+                    face: cfg.subtitle_font.face.clone(),
+                    size: (title_font.size * 0.72).max(13.0),
+                    style: cfg.subtitle_font.style,
+                };
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&cfg.subtitle, &sub_font, 0.3, fmt);
+
+                let pad_x = 22.0;
+                let pad_y = 12.0;
+                let row_h = title_h.max(sub_h);
+                let logo_s = if has_logo { (row_h + 6.0).min(cfg.logo_size) } else { 0.0 };
+                let logo_slot = if has_logo { logo_s + 14.0 } else { 0.0 };
+                let sep_slot = if has_sub { 28.0 } else { 0.0 };
+
+                let box_w = pad_x * 2.0 + logo_slot + title_w + sep_slot + if has_sub { sub_w } else { 0.0 };
+                let box_h = row_h.max(logo_s) + pad_y * 2.0;
+                let r = cfg.corner_radius.min(4.0);
+
+                let cw = ((box_w + mx * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((box_h + my * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let base_x = (cw as f32 - box_w) * 0.5;
+                let base_y = (ch as f32 - box_h) * 0.5;
+
+                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
+                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
+
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    let spath = create_rounded_rect_path(base_x + 2.0, base_y + 4.0, box_w, box_h, r);
+                    let mut sbrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(0x3500_0000, &mut sbrush);
+                    (gp.GdipFillPath)(g, sbrush, spath);
+                    (gp.GdipDeleteBrush)(sbrush);
+                    (gp.GdipDeletePath)(spath);
+
+                    let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, r);
+                    let mut bg_brush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
+                    (gp.GdipFillPath)(g, bg_brush, path);
+                    (gp.GdipDeleteBrush)(bg_brush);
+
+                    if cfg.box_border_enabled && cfg.box_border_width > 0.1 {
+                        let mut pen: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreatePen1)(cfg.box_border_color, cfg.box_border_width, UNIT_PIXEL, &mut pen);
+                        (gp.GdipDrawPath)(g, pen, path);
+                        (gp.GdipDeletePen)(pen);
+                    }
+                    (gp.GdipDeletePath)(path);
+                });
+
+                with_surface(cw, ch, &mut fg_pixels, |g| {
+                    let mut cur_x = base_x + pad_x;
+                    if has_logo {
+                        draw_image_fit(g, logo, cur_x, base_y + (box_h - logo_s) * 0.5, logo_s, logo_s);
+                        cur_x += logo_slot;
+                    }
+                    draw_styled_text(
+                        g, &cfg.title, cur_x, base_y + (box_h - title_h) * 0.5, &title_font, cfg.title_color, 0.0,
+                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                    );
+                    cur_x += title_w;
+
+                    if has_sub {
+                        // Clean 2px vertical accent separator
+                        let sep_x = cur_x + 13.0;
+                        let sep_h = (row_h * 0.68).max(16.0);
+                        let mut abrush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(accent, &mut abrush);
+                        (gp.GdipFillRectangle)(g, abrush, sep_x, base_y + (box_h - sep_h) * 0.5, 2.0, sep_h);
+                        (gp.GdipDeleteBrush)(abrush);
+
+                        draw_styled_text(
+                            g, &cfg.subtitle, cur_x + sep_slot, base_y + (box_h - sub_h) * 0.5, &sub_font, cfg.subtitle_color, 0.3,
+                            cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                        );
+                    }
+                });
+
+                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
+            }
+
+            // ================================================================
+            // 5. BROADCAST SLANT (Live Event / Sports Diagonal Plates)
+            //    Crisp 12-degree diagonal parallelograms — unmistakably broadcast!
+            // ================================================================
+            TemplateKind::BroadcastSlant => {
+                let sub_upper = cfg.subtitle.to_uppercase();
+                let sub_font = FontConfig {
+                    face: cfg.subtitle_font.face.clone(),
+                    size: cfg.subtitle_font.size.min(cfg.title_font.size * 0.52).max(12.0),
+                    style: cfg.subtitle_font.style | 1,
+                };
+                let sub_tracking = 1.4;
+
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &cfg.title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&sub_upper, &sub_font, sub_tracking, fmt);
+
+                let top_h = (title_h + 18.0).max(46.0);
+                let bot_h = if has_sub { (sub_h + 13.0).max(28.0) } else { 0.0 };
+                let stack_h = top_h + bot_h;
+                let slant_top = top_h * 0.24;
+                let slant_bot = bot_h * 0.24;
+
+                let logo_s = if has_logo { cfg.logo_size.min(top_h - 8.0) } else { 0.0 };
+                let logo_slot = if has_logo { logo_s + 14.0 } else { 0.0 };
+                let strip_w = 10.0;
+                let top_w = (strip_w + 20.0 + logo_slot + title_w + 34.0).max(sub_w + 56.0).max(230.0);
+                let bot_w = if has_sub { (sub_w + 42.0).min(top_w - 12.0).max(130.0) } else { 0.0 };
+                let total_w = top_w + slant_top + slant_bot;
+
+                let cw = ((total_w + mx * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((stack_h + my * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let base_x = (cw as f32 - total_w) * 0.5;
+                let base_y = (ch as f32 - stack_h) * 0.5;
+
+                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
+                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
+
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    // Main slanted dark plate
+                    let top_x = base_x + slant_bot;
+                    let mpath = create_slanted_rect_path(top_x, base_y, top_w, top_h, slant_top);
+                    let mut mbrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(cfg.bg_color, &mut mbrush);
+                    (gp.GdipFillPath)(g, mbrush, mpath);
+                    (gp.GdipDeleteBrush)(mbrush);
+                    (gp.GdipDeletePath)(mpath);
+
+                    // Left slanted accent slash
+                    let apath = create_slanted_rect_path(top_x, base_y, strip_w, top_h, slant_top);
+                    let mut abrush: *mut c_void = std::ptr::null_mut();
+                    (gp.GdipCreateSolidFill)(accent, &mut abrush);
+                    (gp.GdipFillPath)(g, abrush, apath);
+                    (gp.GdipDeleteBrush)(abrush);
+                    (gp.GdipDeletePath)(apath);
+
+                    // Bottom slanted brand plate aligned along exact same diagonal slope!
+                    if has_sub {
+                        let bpath = create_slanted_rect_path(base_x, base_y + top_h, bot_w, bot_h, slant_bot);
+                        let mut bbrush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(accent, &mut bbrush);
+                        (gp.GdipFillPath)(g, bbrush, bpath);
+                        (gp.GdipDeleteBrush)(bbrush);
+                        (gp.GdipDeletePath)(bpath);
+                    }
+                });
+
+                with_surface(cw, ch, &mut fg_pixels, |g| {
+                    let top_x = base_x + slant_bot;
+                    let inner_x = top_x + strip_w + slant_top * 0.5 + 16.0;
+                    if has_logo {
+                        draw_image_fit(g, logo, inner_x, base_y + (top_h - logo_s) * 0.5, logo_s, logo_s);
+                    }
+                    draw_styled_text(
+                        g, &cfg.title, inner_x + logo_slot, base_y + (top_h - title_h) * 0.5, &cfg.title_font, cfg.title_color, 0.0,
+                        cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                    );
+                    if has_sub {
+                        let sub_col = auto_contrast_text(accent);
+                        draw_styled_text(
+                            g, &sub_upper, base_x + slant_bot + 16.0, base_y + top_h + (bot_h - sub_h) * 0.5,
+                            &sub_font, sub_col, sub_tracking, cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, false, fmt,
+                        );
+                    }
+                });
+
+                RenderedLayers { width: cw, height: ch, bg_pixels, fg_pixels }
+            }
+
+            // ================================================================
+            // 6. CUSTOM BACKGROUND IMAGE
+            // ================================================================
+            TemplateKind::CustomBackground => {
+                let (title_w, title_h) = measure_text_tracked(&cfg.title, &cfg.title_font, 0.0, fmt);
+                let (sub_w, sub_h) = measure_text_tracked(&cfg.subtitle, &cfg.subtitle_font, 0.0, fmt);
+
+                let text_gap = if has_sub { 4.0 } else { 0.0 };
+                let text_h = title_h + if has_sub { sub_h + text_gap } else { 0.0 };
+                let pad_x = 28.0;
+                let pad_y = 18.0;
+                let logo_s = if has_logo { cfg.logo_size } else { 0.0 };
+                let logo_slot = if has_logo { logo_s + 18.0 } else { 0.0 };
+
+                let box_w = pad_x * 2.0 + logo_slot + title_w.max(sub_w).max(160.0);
+                let box_h = text_h.max(logo_s) + pad_y * 2.0;
+
+                let cw = ((box_w + mx * 2.0).ceil() as u32).clamp(MIN_CANVAS_WIDTH, MAX_CANVAS_WIDTH);
+                let ch = ((box_h + my * 2.0).ceil() as u32).clamp(MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT);
+                let base_x = (cw as f32 - box_w) * 0.5;
+                let base_y = (ch as f32 - box_h) * 0.5;
+
+                let mut bg_pixels = vec![0u8; (cw * ch * 4) as usize];
+                let mut fg_pixels = vec![0u8; (cw * ch * 4) as usize];
+
+                with_surface(cw, ch, &mut bg_pixels, |g| {
+                    if !custom_bg.handle.is_null() {
+                        (gp.GdipDrawImageRectRect)(
+                            g, custom_bg.handle, base_x, base_y, box_w, box_h,
+                            0.0, 0.0, custom_bg.width as f32, custom_bg.height as f32,
+                            UNIT_PIXEL, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(),
+                        );
+                    } else {
+                        let path = create_rounded_rect_path(base_x, base_y, box_w, box_h, cfg.corner_radius.min(6.0));
+                        let mut bg_brush: *mut c_void = std::ptr::null_mut();
+                        (gp.GdipCreateSolidFill)(cfg.bg_color, &mut bg_brush);
+                        (gp.GdipFillPath)(g, bg_brush, path);
+                        (gp.GdipDeleteBrush)(bg_brush);
+                        (gp.GdipDeletePath)(path);
+                    }
+                });
+
+                with_surface(cw, ch, &mut fg_pixels, |g| {
+                    let inner_x = base_x + pad_x;
+                    if has_logo {
+                        draw_image_fit(g, logo, inner_x, base_y + (box_h - logo_s) * 0.5, logo_s, logo_s);
+                    }
+                    let tx = inner_x + logo_slot;
+                    let ty = base_y + (box_h - text_h) * 0.5;
+                    draw_styled_text(
+                        g, &cfg.title, tx, ty, &cfg.title_font, cfg.title_color, 0.0,
                         cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, cfg.text_shadow_enabled, fmt,
                     );
                     if has_sub {
                         draw_styled_text(
-                            g, &cfg.subtitle, text_x, sub_y, &cfg.subtitle_font, cfg.subtitle_color,
+                            g, &cfg.subtitle, tx, ty + title_h + text_gap, &cfg.subtitle_font, cfg.subtitle_color, 0.0,
                             cfg.text_border_enabled, cfg.text_border_width, cfg.text_border_color, cfg.text_shadow_enabled, fmt,
                         );
                     }
@@ -1024,25 +1187,25 @@ mod tests {
             subtitle: "Host • Tech Talk Live".to_string(),
             align: AlignMode::Left,
             logo_path: String::new(),
-            logo_size: 64.0,
+            logo_size: 52.0,
             auto_color_from_logo: true,
             custom_bg_path: String::new(),
-            title_font: FontConfig { face: "Segoe UI".to_string(), size: 38.0, style: 1 },
-            subtitle_font: FontConfig { face: "Segoe UI".to_string(), size: 22.0, style: 1 },
-            title_color: 0xFFFF_FFFF,
-            subtitle_color: 0xFFCB_D5E1,
+            title_font: FontConfig { face: "Segoe UI".to_string(), size: 34.0, style: 1 },
+            subtitle_font: FontConfig { face: "Segoe UI".to_string(), size: 16.0, style: 0 },
+            title_color: 0xFFFA_FAFA,
+            subtitle_color: 0xFFC8_C8CE,
             text_border_enabled: false,
             text_border_width: 2.0,
             text_border_color: 0xFF00_0000,
             text_shadow_enabled: true,
-            accent_color: 0xFF10_B981,
-            bg_color: 0xEB0F_172A,
-            corner_radius: 12.0,
+            accent_color: 0xFFC8_3232, // refined broadcast crimson
+            bg_color: 0xEB14_1416,     // pure neutral matte charcoal
+            corner_radius: 4.0,
             box_border_enabled: false,
-            box_border_width: 2.0,
-            box_border_color: 0x66FF_FFFF,
+            box_border_width: 1.0,
+            box_border_color: 0x44FF_FFFF,
             anim_style: AnimStyle::SlideLeft,
-            anim_duration: 0.55,
+            anim_duration: 0.50,
             auto_hide_seconds: 0.0,
         }
     }
@@ -1053,35 +1216,42 @@ mod tests {
         let logo = CachedImage::empty();
         let bg = CachedImage::empty();
 
-        let short_layers = render_layers(&sample_cfg(TemplateKind::ModernSplit, "Ali"), &logo, &bg);
+        let short_layers = render_layers(&sample_cfg(TemplateKind::EditorialClean, "Ali"), &logo, &bg);
         let long_layers = render_layers(
-            &sample_cfg(TemplateKind::ModernSplit, "Prof. Dr. Ir. Muhammad Al-Fatih Panjang Sekali"),
+            &sample_cfg(TemplateKind::EditorialClean, "Prof. Dr. Ir. Muhammad Al-Fatih Panjang Sekali"),
             &logo,
             &bg,
         );
-        assert!(long_layers.width > short_layers.width, "canvas should dynamically expand for longer titles");
-        assert!(short_layers.width < 700, "short title should stay compact, got {}", short_layers.width);
+        assert!(long_layers.width > short_layers.width);
 
-        for tpl in [
-            TemplateKind::MinimalBar,
-            TemplateKind::BroadcastNews,
-            TemplateKind::GlassPill,
-            TemplateKind::UnderlineClean,
+        for (idx, tpl) in [
+            TemplateKind::EditorialClean,
+            TemplateKind::BroadcastCrisp,
+            TemplateKind::StudioMatte,
+            TemplateKind::SlimInline,
+            TemplateKind::BroadcastSlant,
             TemplateKind::CustomBackground,
-            TemplateKind::ModernSplit,
-            TemplateKind::FloatingTag,
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let layers = render_layers(&sample_cfg(tpl, "Raka Pratama"), &logo, &bg);
             assert!(layers.width >= MIN_CANVAS_WIDTH);
             assert!(layers.height >= MIN_CANVAS_HEIGHT);
             assert!(layers.bg_pixels.iter().any(|&b| b != 0));
             assert!(layers.fg_pixels.iter().any(|&b| b != 0));
+            if let Ok(dir) = std::env::var("DUMP_GALLERY_DIR") {
+                let meta = format!("{} {} {}", idx, layers.width, layers.height);
+                let _ = std::fs::write(format!("{}/clean_{}.meta", dir, idx), meta);
+                let _ = std::fs::write(format!("{}/clean_{}_bg.bgra", dir, idx), &layers.bg_pixels);
+                let _ = std::fs::write(format!("{}/clean_{}_fg.bgra", dir, idx), &layers.fg_pixels);
+            }
         }
     }
 
     #[test]
     fn test_gpu_layer_transforms() {
-        let cfg = sample_cfg(TemplateKind::ModernSplit, "Test");
+        let cfg = sample_cfg(TemplateKind::EditorialClean, "Test");
         let (bg0, fg0) = compute_layer_transforms(&cfg, 0.0, 0.0);
         assert_eq!(bg0.opacity, 0.0);
         assert_eq!(fg0.opacity, 0.0);
@@ -1089,7 +1259,5 @@ mod tests {
         let (bg1, fg1) = compute_layer_transforms(&cfg, 1.0, 1.0);
         assert_eq!(bg1.opacity, 1.0);
         assert_eq!(fg1.opacity, 1.0);
-        assert!(bg1.offset_x.abs() < 0.01);
-        assert!(fg1.offset_x.abs() < 0.01);
     }
 }

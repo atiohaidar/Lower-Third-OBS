@@ -867,7 +867,7 @@ unsafe extern "C" fn lt_get_defaults(settings: *mut obs_data_t) {
     let api = obs();
     let default_list = "Nama Pembicara | Jabatan / Topik";
 
-    (api.obs_data_set_default_int)(settings, b"template\0".as_ptr() as *const c_char, 5);
+    (api.obs_data_set_default_int)(settings, b"template\0".as_ptr() as *const c_char, 3);
     (api.obs_data_set_default_string)(
         settings,
         b"speaker_playlist\0".as_ptr() as *const c_char,
@@ -881,35 +881,36 @@ unsafe extern "C" fn lt_get_defaults(settings: *mut obs_data_t) {
 
     (api.obs_data_set_default_int)(settings, b"align\0".as_ptr() as *const c_char, 0);
     (api.obs_data_set_default_string)(settings, b"logo_path\0".as_ptr() as *const c_char, b"\0".as_ptr() as *const c_char);
-    (api.obs_data_set_default_int)(settings, b"logo_size\0".as_ptr() as *const c_char, 64);
+    (api.obs_data_set_default_int)(settings, b"logo_size\0".as_ptr() as *const c_char, 52);
     (api.obs_data_set_default_bool)(settings, b"auto_color_from_logo\0".as_ptr() as *const c_char, true);
     (api.obs_data_set_default_string)(settings, b"custom_bg_path\0".as_ptr() as *const c_char, b"\0".as_ptr() as *const c_char);
 
     let tfont = (api.obs_data_create)();
     (api.obs_data_set_string)(tfont, b"face\0".as_ptr() as *const c_char, b"Segoe UI\0".as_ptr() as *const c_char);
-    (api.obs_data_set_int)(tfont, b"size\0".as_ptr() as *const c_char, 36);
+    (api.obs_data_set_int)(tfont, b"size\0".as_ptr() as *const c_char, 34);
     (api.obs_data_set_int)(tfont, b"flags\0".as_ptr() as *const c_char, OBS_FONT_BOLD);
     (api.obs_data_set_default_obj)(settings, b"title_font\0".as_ptr() as *const c_char, tfont);
     (api.obs_data_release)(tfont);
 
     let sfont = (api.obs_data_create)();
     (api.obs_data_set_string)(sfont, b"face\0".as_ptr() as *const c_char, b"Segoe UI\0".as_ptr() as *const c_char);
-    (api.obs_data_set_int)(sfont, b"size\0".as_ptr() as *const c_char, 22);
+    (api.obs_data_set_int)(sfont, b"size\0".as_ptr() as *const c_char, 16);
     (api.obs_data_set_int)(sfont, b"flags\0".as_ptr() as *const c_char, 0);
     (api.obs_data_set_default_obj)(settings, b"subtitle_font\0".as_ptr() as *const c_char, sfont);
     (api.obs_data_release)(sfont);
 
-    (api.obs_data_set_default_int)(settings, b"title_color\0".as_ptr() as *const c_char, 0xFFFF_FFFFu32 as i64);
-    (api.obs_data_set_default_int)(settings, b"subtitle_color\0".as_ptr() as *const c_char, 0xFFE2_D5CB_u32 as i64);
+    (api.obs_data_set_default_int)(settings, b"title_color\0".as_ptr() as *const c_char, 0xFFFA_FAFAu32 as i64);
+    (api.obs_data_set_default_int)(settings, b"subtitle_color\0".as_ptr() as *const c_char, 0xFFCE_C8C8u32 as i64);
 
     (api.obs_data_set_default_bool)(settings, b"text_border_group\0".as_ptr() as *const c_char, false);
     (api.obs_data_set_default_int)(settings, b"text_border_width\0".as_ptr() as *const c_char, 2);
     (api.obs_data_set_default_int)(settings, b"text_border_color\0".as_ptr() as *const c_char, 0xFF00_0000u32 as i64);
     (api.obs_data_set_default_bool)(settings, b"text_shadow\0".as_ptr() as *const c_char, true);
 
-    (api.obs_data_set_default_int)(settings, b"accent_color\0".as_ptr() as *const c_char, 0xFFF6_823Bu32 as i64);
-    (api.obs_data_set_default_int)(settings, b"bg_color\0".as_ptr() as *const c_char, 0xE02A_170Fu32 as i64);
-    (api.obs_data_set_default_int)(settings, b"corner_radius\0".as_ptr() as *const c_char, 10);
+    // Refined neutral charcoal (#141416 @ 92% -> 0xEB161414) + broadcast crimson (#C83232 -> 0xFF3232C8)
+    (api.obs_data_set_default_int)(settings, b"accent_color\0".as_ptr() as *const c_char, 0xFF32_32C8u32 as i64);
+    (api.obs_data_set_default_int)(settings, b"bg_color\0".as_ptr() as *const c_char, 0xEB16_1414u32 as i64);
+    (api.obs_data_set_default_int)(settings, b"corner_radius\0".as_ptr() as *const c_char, 4);
     (api.obs_data_set_default_bool)(settings, b"box_border_enabled\0".as_ptr() as *const c_char, false);
     (api.obs_data_set_default_int)(settings, b"box_border_width\0".as_ptr() as *const c_char, 2);
     (api.obs_data_set_default_int)(settings, b"box_border_color\0".as_ptr() as *const c_char, 0x66FF_FFFFu32 as i64);
@@ -1305,12 +1306,11 @@ unsafe extern "C" fn lt_get_properties(data: *mut c_void) -> *mut obs_properties
 
     // 4. Template & Media
     let tpl = (api.obs_properties_add_list)(props, b"template\0".as_ptr() as *const c_char, b"Template Style\0".as_ptr() as *const c_char, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-    (api.obs_property_list_add_int)(tpl, b"Modern Split Card (Auto-Color)\0".as_ptr() as *const c_char, 5);
-    (api.obs_property_list_add_int)(tpl, b"Floating Tag & Card (Auto-Color)\0".as_ptr() as *const c_char, 6);
-    (api.obs_property_list_add_int)(tpl, b"Minimal Accent Bar\0".as_ptr() as *const c_char, 0);
-    (api.obs_property_list_add_int)(tpl, b"Broadcast News\0".as_ptr() as *const c_char, 1);
-    (api.obs_property_list_add_int)(tpl, b"Glass Pill\0".as_ptr() as *const c_char, 2);
-    (api.obs_property_list_add_int)(tpl, b"Underline Clean\0".as_ptr() as *const c_char, 3);
+    (api.obs_property_list_add_int)(tpl, b"Editorial Clean (Documentary)\0".as_ptr() as *const c_char, 3);
+    (api.obs_property_list_add_int)(tpl, b"Broadcast Crisp (TV / Formal)\0".as_ptr() as *const c_char, 1);
+    (api.obs_property_list_add_int)(tpl, b"Studio Matte (Podcast / Talkshow)\0".as_ptr() as *const c_char, 0);
+    (api.obs_property_list_add_int)(tpl, b"Slim Inline Bar (1-Row)\0".as_ptr() as *const c_char, 2);
+    (api.obs_property_list_add_int)(tpl, b"Broadcast Slant (Event / Sports)\0".as_ptr() as *const c_char, 5);
     (api.obs_property_list_add_int)(tpl, b"Custom Background Image\0".as_ptr() as *const c_char, 4);
     (api.obs_property_set_modified_callback)(tpl, on_template_changed);
 
@@ -1642,9 +1642,9 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     (obs().blog)(
         LOG_INFO,
         if dock_ok {
-            b"[obs-lower-third] Native Lower Third plugin + Pure Native Qt6 Dock loaded (v0.8.0)\0".as_ptr() as *const c_char
+            b"[obs-lower-third] Native Lower Third plugin + Pure Native Qt6 Dock loaded (v0.9.0)\0".as_ptr() as *const c_char
         } else {
-            b"[obs-lower-third] Native Lower Third plugin loaded (v0.8.0, native Qt6 dock unavailable)\0".as_ptr() as *const c_char
+            b"[obs-lower-third] Native Lower Third plugin loaded (v0.9.0, native Qt6 dock unavailable)\0".as_ptr() as *const c_char
         },
     );
     true
