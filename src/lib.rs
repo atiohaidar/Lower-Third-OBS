@@ -235,10 +235,41 @@ fn acquire_registered(id: usize) -> Option<(*mut obs_source_t, Arc<Mutex<LowerTh
     }
 }
 
+fn detect_obs_theme() -> &'static str {
+    let Ok(appdata) = std::env::var("APPDATA") else {
+        return "dark";
+    };
+    let path = std::path::Path::new(&appdata).join("obs-studio").join("user.ini");
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return "dark";
+    };
+    let mut in_appearance = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_appearance = trimmed.eq_ignore_ascii_case("[Appearance]");
+            continue;
+        }
+        if in_appearance {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("Theme") {
+                    let val = v.trim().to_ascii_lowercase();
+                    if val.contains("light") || val.contains("system") {
+                        return "light";
+                    }
+                    return "dark";
+                }
+            }
+        }
+    }
+    "dark"
+}
+
 pub fn dock_get_state_json() -> String {
+    let theme = detect_obs_theme();
     let snapshot: Vec<(usize, *mut obs_source_t, Arc<Mutex<LowerThirdInner>>)> = {
         let Ok(guard) = registry().lock() else {
-            return "{\"sources\":[]}".to_string();
+            return format!("{{\"theme\":\"{}\",\"sources\":[]}}", theme);
         };
         guard
             .iter()
@@ -253,7 +284,7 @@ pub fn dock_get_state_json() -> String {
             .collect()
     };
 
-    let mut out = String::from("{\"sources\":[");
+    let mut out = format!("{{\"theme\":\"{}\",\"sources\":[", theme);
     for (idx, (id, sref, inner_arc)) in snapshot.into_iter().enumerate() {
         if idx > 0 {
             out.push(',');

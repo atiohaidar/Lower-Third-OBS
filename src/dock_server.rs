@@ -237,18 +237,35 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Lower Third Control</title>
 <style>
-  :root {
+  :root, body[data-theme="dark"] {
     --bg: #1d1f26;
     --panel: #272a33;
-    --border: #3c404b;
-    --btn: #383c48;
-    --btn-hover: #464b5a;
+    --border: #3c404d;
+    --btn: #323540;
+    --btn-hover: #464b59;
     --primary: #284cb8;
-    --primary-hover: #355dd4;
-    --live: #c93636;
-    --live-hover: #de4343;
+    --primary-hover: #476bd7;
+    --primary-border: #476bd7;
+    --primary-text: #ffffff;
+    --live: #c01c37;
+    --live-hover: #e33b57;
     --text: #f3f4f6;
     --muted: #9ca3b3;
+  }
+  body[data-theme="light"] {
+    --bg: #e5e5e5;
+    --panel: #fefefe;
+    --border: #c1c1c1;
+    --btn: #f5f5f5;
+    --btn-hover: #ececec;
+    --primary: #8cb5ff;
+    --primary-hover: #7aa4f3;
+    --primary-border: #7aa4f3;
+    --primary-text: #141414;
+    --live: #d9304f;
+    --live-hover: #c01c37;
+    --text: #1e1e1e;
+    --muted: #5a5a5a;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -341,13 +358,13 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
   .btn-main { flex: 1; padding: 7px 12px; }
   .btn-show {
     background: var(--primary);
-    border-color: #3c65dc;
-    color: #fff;
+    border-color: var(--primary-border);
+    color: var(--primary-text);
   }
   .btn-show:hover { background: var(--primary-hover); }
   .btn-hide {
     background: var(--live);
-    border-color: #e04f4f;
+    border-color: var(--live);
     color: #fff;
   }
   .btn-hide:hover { background: var(--live-hover); }
@@ -512,6 +529,7 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
       const r = await fetch("/api/state", { cache: "no-store" });
       if (!r.ok) return;
       const data = await r.json();
+      if (data.theme) document.body.dataset.theme = data.theme;
       sources = data.sources || [];
       render();
     } catch (_) {}
@@ -529,6 +547,7 @@ const DOCK_HTML: &str = r##"<!DOCTYPE html>
       });
       if (r.ok) {
         const data = await r.json();
+        if (data.theme) document.body.dataset.theme = data.theme;
         sources = data.sources || [];
         render();
       }
